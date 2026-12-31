@@ -197,8 +197,16 @@ std::vector<std::string> capture_command(const json& cam,
                                          const std::string& ffmpeg,
                                          const std::string& source) {
     std::vector<std::string> args = {ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"};
-    if (source == "lavfi") {
-        // --smoke-seg: synthetic "camera", no device needed
+    if (source == "keytest") {
+        // whole frame IS the chroma color: the key path replaces it everywhere
+        args.push_back("-f");
+        args.push_back("lavfi");
+        args.push_back("-i");
+        args.push_back("color=c=0x00b140:size=" +
+                       std::to_string(cam["width"].get<int>()) + "x" +
+                       std::to_string(cam["height"].get<int>()) + ":rate=" +
+                       std::to_string(cam["fps"].get<int>()) + ":duration=4");
+    } else if (source == "lavfi") {
         args.push_back("-f");
         args.push_back("lavfi");
         args.push_back("-i");

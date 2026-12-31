@@ -200,13 +200,13 @@ static int smoke(const std::string& ffmpeg) {
 // ---- smoke-seg: the background removal path, end to end ------------------
 // lavfi synthetic camera -> capture -> onnxruntime segmentation -> encoder.
 // Needs the model (vendored in models/) and onnxruntime (CURVECAST_ORT_LIB).
-static int smoke_seg(const std::string& ffmpeg) {
+static int smoke_seg(const std::string& ffmpeg, const std::string& mode = "blur") {
 #ifndef CC_BG
     std::printf("smoke-seg needs a build with background removal (CC_BG)\n");
     return 1;
 #else
     const std::string model = "models/selfie_segmentation_landscape.onnx";
-    if (!seg::supported(model)) {
+    if (mode != "key" && !seg::supported(model)) {
         std::printf("FAIL: model/ort unavailable (%s, CURVECAST_ORT_LIB?)\n",
                     model.c_str());
         return 1;
@@ -216,7 +216,8 @@ static int smoke_seg(const std::string& ffmpeg) {
     std::error_code ec;
     fs::create_directories(dir, ec);
     json cam = {{"device", ""}, {"width", 640}, {"height", 360}, {"fps", 15}};
-    auto cap_args = pipeline::capture_command(cam, ffmpeg, "lavfi");
+    auto cap_args = pipeline::capture_command(
+        cam, ffmpeg, mode == "key" ? "keytest" : "lavfi");
     json video = {{"encoder", "libx264"}, {"bitrate_k", 800},
                   {"preset", "ultrafast"}, {"gop", 30}};
     json pip = {{"position", "br"}, {"width", 480}, {"margin", 24}};
@@ -224,8 +225,8 @@ static int smoke_seg(const std::string& ffmpeg) {
     // '\' get eaten) — same lesson as the fanout smoke
     auto enc_args = pipeline::build_command(
         "camera", cam, cam, json{{"device", "default"}}, pip, video,
-        json::array(), "seg.mp4", "", "blur", ffmpeg, "lavfi");
-    std::fprintf(stderr, "smoke-seg: %s\n", dir.string().c_str());
+        json::array(), "seg.mp4", "", mode, ffmpeg, "lavfi");
+    std::fprintf(stderr, "smoke-seg (%s): %s\n", mode.c_str(), dir.string().c_str());
     Proc* cap = Proc::spawn(cap_args, false, "", true);
     Proc* enc = Proc::spawn(enc_args, true, dir.string());
     if (!cap || !enc) {
@@ -235,7 +236,7 @@ static int smoke_seg(const std::string& ffmpeg) {
         return 1;
     }
     seg::BgParams bp;
-    bp.mode = "blur";
+    bp.mode = mode;
     seg::SegProcessor proc(cap, enc, nullptr, 640, 360, model, bp);
     proc.start();
     std::string line;
@@ -264,7 +265,7 @@ static int smoke_seg(const std::string& ffmpeg) {
 // Any app (Substack Live in the browser, Meet, OBS) then picks the camera.
 static int run_standalone(const std::string& ffmpeg, const std::string& camera,
                           const std::string& bg_mode, const std::string& vcam,
-                          const std::string& model) {
+                          const std::string& model, const std::string& bgvideo) {
 #ifndef CC_BG
     (void)ffmpeg; (void)camera; (void)bg_mode; (void)vcam; (void)model;
     std::printf("standalone background removal needs a CC_BG build\n");
@@ -292,9 +293,20 @@ static int run_standalone(const std::string& ffmpeg, const std::string& camera,
             return 1;
         }
     }
+    Proc* bg = nullptr;
+    if (bg_mode == "video") {
+        if (bgvideo.empty()) { std::printf("FAIL: --bgvideo path required\n"); return 1; }
+        auto bargs = std::vector<std::string>{
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
+            "-stream_loop", "-1", "-i", bgvideo,
+            "-vf", "scale=1280:720",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"};
+        bg = Proc::spawn(bargs, false, "", true);
+        if (!bg) { std::printf("FAIL: cannot open %s\n", bgvideo.c_str()); return 1; }
+    }
     seg::BgParams bp;
     bp.mode = bg_mode;
-    seg::SegProcessor proc(cap, v ? v : nullptr, nullptr, 1280, 720, model, bp);
+    seg::SegProcessor proc(cap, v ? v : nullptr, nullptr, 1280, 720, model, bp, bg);
     // v4l2 sink plays the encoder role (raw RGB in, device out)
     proc.start();
     std::printf("curvecut live: camera %s -> %s (bg: %s). Ctrl+C to stop.\n",
@@ -327,8 +339,9 @@ int main(int argc, char** argv) {
     std::string bg_mode = "blur";
     std::string vcam = "";
     std::string model = "models/selfie_segmentation_landscape.onnx";
+    std::string bgvideo = "";
     bool list_cams = false, do_selftest = false, do_smoke = false,
-         do_smoke_seg = false, do_standalone = false;
+         do_smoke_seg = false, do_smoke_key = false, do_standalone = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -342,11 +355,13 @@ int main(int argc, char** argv) {
         else if (a == "--camera") camera = next("/dev/video0");
         else if (a == "--bg") { bg_mode = next("blur"); do_standalone = true; }
         else if (a == "--virtual") { vcam = next("/dev/video20"); do_standalone = true; }
+        else if (a == "--bgvideo") { bgvideo = next(""); do_standalone = true; }
         else if (a == "--model") model = next("models/selfie_segmentation_landscape.onnx");
         else if (a == "--list-cameras") list_cams = true;
         else if (a == "--selftest") do_selftest = true;
         else if (a == "--smoke") do_smoke = true;
         else if (a == "--smoke-seg") do_smoke_seg = true;
+        else if (a == "--smoke-key") do_smoke_key = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else { std::printf("unknown arg: %s\n", a.c_str()); usage(); return 2; }
     }
@@ -354,7 +369,8 @@ int main(int argc, char** argv) {
     if (do_selftest) return selftest();
     if (do_smoke) return smoke(ffmpeg);
     if (do_smoke_seg) return smoke_seg(ffmpeg);
-    if (do_standalone) return run_standalone(ffmpeg, camera, bg_mode, vcam, model);
+    if (do_smoke_key) return smoke_seg(ffmpeg, "key");
+    if (do_standalone) return run_standalone(ffmpeg, camera, bg_mode, vcam, model, bgvideo);
     if (list_cams) {
         std::printf("%s\n", detect::scan_all().dump(2).c_str());
         return 0;

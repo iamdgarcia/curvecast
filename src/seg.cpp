@@ -12,6 +12,11 @@
 #include <dlfcn.h>
 #endif
 #include "seg.h"
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#include "stb_image.h"
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -79,24 +84,37 @@ static void blur_rgb(const unsigned char* src, int w, int h,
 
 static bool load_image_rgb(const std::string& path, int w, int h,
                            std::vector<unsigned char>& out) {
-    // dependency-free: only PNG/JPG via ffmpeg are honest to decode; we
-    // support raw PPM (P6) which users can produce with one ffmpeg line.
+    // JPG/PNG via vendored stb_image (single header, public domain); raw PPM
+    // (P6) as the dependency-free fallback.
+    int pw = 0, ph = 0, ch = 0;
+    unsigned char* pix = stbi_load(path.c_str(), &pw, &ph, &ch, 3);
+    if (pix) {
+        out.resize((size_t)w * h * 3);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                int sx = x * pw / w, sy = y * ph / h;
+                memcpy(&out[((size_t)y * w + x) * 3],
+                       pix + ((size_t)sy * pw + sx) * 3, 3);
+            }
+        stbi_image_free(pix);
+        return true;
+    }
     std::ifstream f(path, std::ios::binary);
     if (!f) return false;
     std::string magic;
     f >> magic;
     if (magic != "P6") return false;
-    int pw = 0, ph = 0, maxv = 0;
-    f >> pw >> ph >> maxv;
+    int mh = 0, mv = 0;
+    f >> pw >> mh >> mv;
     f.get();
-    if (pw <= 0 || ph <= 0) return false;
-    std::vector<unsigned char> raw((size_t)pw * ph * 3);
+    if (pw <= 0 || mh <= 0) return false;
+    std::vector<unsigned char> raw((size_t)pw * mh * 3);
     f.read((char*)raw.data(), raw.size());
     if ((size_t)f.gcount() != raw.size()) return false;
     out.resize((size_t)w * h * 3);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
-            int sx = x * pw / w, sy = y * ph / h;
+            int sx = x * pw / w, sy = y * mh / h;
             memcpy(&out[((size_t)y * w + x) * 3], &raw[((size_t)sy * pw + sx) * 3], 3);
         }
     return true;
@@ -155,9 +173,10 @@ bool supported(const std::string& model_path) {
 
 SegProcessor::SegProcessor(Proc* capture, Proc* encoder_sink, Proc* virtual_sink,
                            int width, int height, const std::string& model_path,
-                           const BgParams& params)
+                           const BgParams& params, Proc* bg_proc)
     : capture_(capture), encoder_sink_(encoder_sink), virtual_sink_(virtual_sink),
-      w_(width), h_(height), model_path_(model_path), params_(params) {}
+      w_(width), h_(height), model_path_(model_path), params_(params),
+      bg_proc_(bg_proc) {}
 
 SegProcessor::~SegProcessor() { stop(); delete (OrtState*)state_; }
 
@@ -168,6 +187,7 @@ void SegProcessor::start() {
 void SegProcessor::stop() {
     stop_ = true;
     if (thread_.joinable()) thread_.join();
+    if (bg_thread_.joinable()) bg_thread_.join();
     if (capture_) {
         capture_->terminate();
         capture_->wait_exit(2000);
@@ -176,7 +196,54 @@ void SegProcessor::stop() {
     }
 }
 
+void SegProcessor::bg_reader_loop() {
+    // background video decoder: keep only the latest decoded frame
+    size_t frame = (size_t)w_ * h_ * 3;
+    std::vector<unsigned char> buf(frame);
+    while (!stop_) {
+        long n = bg_proc_->read_stdout(buf.data(), frame);
+        if (n <= 0) break;
+        std::lock_guard<std::mutex> lk(bg_mu_);
+        latest_bg_.swap(buf);
+        bg_ready_ = true;
+        buf = std::vector<unsigned char>(frame);  // reuse storage
+        buf.resize(frame);
+    }
+}
+
 void SegProcessor::run() {
+    // chroma key mode: pure color math, NO model, NO onnxruntime
+    if (params_.mode == "key") {
+        std::vector<unsigned char> buf((size_t)w_ * h_ * 3), out((size_t)w_ * h_ * 3);
+        while (!stop_) {
+            size_t got = 0;
+            while (got < buf.size() && !stop_) {
+                long n = capture_->read_stdout(buf.data() + got, buf.size() - got);
+                if (n <= 0) { break; }
+                got += (size_t)n;
+            }
+            if (stop_ || got < buf.size()) break;
+            int tol2 = params_.key_tol * params_.key_tol;
+            for (size_t i = 0; i + 2 < buf.size(); i += 3) {
+                int dr = buf[i] - params_.key[0], dg = buf[i + 1] - params_.key[1];
+                int db = buf[i + 2] - params_.key[2];
+                bool is_key = dr * dr + dg * dg + db * db < tol2;
+                if (is_key) {
+                    buf[i] = params_.color[0];
+                    buf[i + 1] = params_.color[1];
+                    buf[i + 2] = params_.color[2];
+                }
+            }
+            encoder_sink_->write_stdin(std::string((char*)buf.data(), buf.size()));
+            if (virtual_sink_)
+                virtual_sink_->write_stdin(std::string((char*)buf.data(), buf.size()));
+        }
+        std::fprintf(stderr, "[seg] key stream ended\n");
+        encoder_sink_->close_stdin();
+        if (virtual_sink_) virtual_sink_->close_stdin();
+        return;
+    }
+
     auto* st = new OrtState();
     state_ = st;
     std::string lib_err;
@@ -243,9 +310,18 @@ void SegProcessor::run() {
     st->input.assign((size_t)3 * st->mh * st->mw, 0.f);
 
     if (params_.mode == "image" && !load_image_rgb(params_.image_path, w_, h_, bg_image_)) {
-        error = "cannot load background image (P6 PPM expected): " + params_.image_path;
+        error = "cannot load background image (JPG/PNG/PPM): " + params_.image_path;
         failed = true;
         encoder_sink_->close_stdin(); return;
+    }
+    if (params_.mode == "video") {
+        if (!bg_proc_) {
+            error = "video background selected but no decoder running";
+            failed = true;
+            encoder_sink_->close_stdin(); return;
+        }
+        latest_bg_.assign((size_t)w_ * h_ * 3, 0);
+        bg_thread_ = std::thread([this] { bg_reader_loop(); });
     }
 
     std::fprintf(stderr, "[seg] thread up, model %s (%dx%d)\n",
@@ -254,7 +330,10 @@ void SegProcessor::run() {
     std::vector<unsigned char> buf(frame);
     std::vector<unsigned char> out(frame);
     std::vector<unsigned char> blurred;
+    std::vector<float> last_mask;
+    int omw = 0, omh = 0;
     int frames = 0;
+    bench_ms_ = 0; bench_n_ = 0;
     while (!stop_ && !failed) {
         size_t got = 0;
         bool eof = false;
@@ -269,7 +348,9 @@ void SegProcessor::run() {
             got += (size_t)n;
         }
         if (stop_ || failed || eof) break;
-        if (!process_frame(buf.data(), out)) {
+        // run the model every N frames; reuse the last mask in between
+        bool infer = (frames % params_.every_n) == 0 || last_mask.empty();
+        if (!process_frame(buf.data(), out, infer, &last_mask, &omw, &omh)) {
             std::fprintf(stderr, "[seg] process_frame failed: %s\n", error.c_str());
             break;
         }
@@ -277,13 +358,18 @@ void SegProcessor::run() {
         encoder_sink_->write_stdin(std::string((char*)out.data(), out.size()));
     }
     // end of stream: the sinks must see EOF or they wait for frames forever
+    if (bench_n_)
+        std::fprintf(stderr, "[seg] inference avg %.1f ms/frame over %d inferences\n",
+                     bench_ms_ / bench_n_, bench_n_);
     std::fprintf(stderr, "[seg] closing sink stdin\n");
     encoder_sink_->close_stdin();
     if (virtual_sink_) virtual_sink_->close_stdin();
 }
 
 bool SegProcessor::process_frame(const unsigned char* rgb,
-                                 std::vector<unsigned char>& out) {
+                                 std::vector<unsigned char>& out,
+                                 bool infer, std::vector<float>* last_mask,
+                                 int* last_w, int* last_h) {
     auto* st = (OrtState*)state_;
     std::vector<unsigned char> blurred;
     const int mw = st->mw, mh = st->mh;
@@ -304,6 +390,11 @@ bool SegProcessor::process_frame(const unsigned char* rgb,
             }
         }
 
+    if (!infer) {
+        // reuse the cached mask; only the composite runs
+        return compose(rgb, out, last_mask->data(), *last_w, *last_h);
+    }
+
     OrtMemoryInfo* minfo = nullptr;
     st->api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &minfo);
     OrtValue* tin = nullptr;
@@ -320,7 +411,12 @@ bool SegProcessor::process_frame(const unsigned char* rgb,
     OrtValue* tout = nullptr;
     const char* ins[] = {st->input_name.c_str()};
     const char* outs[] = {st->output_name.c_str()};
-    OrtStatus* status = st->api->Run(st->session, nullptr, ins, &tin, 1, outs, 1, &tout);
+    OrtStatus* status = nullptr;
+    auto t0 = std::chrono::steady_clock::now();
+    status = st->api->Run(st->session, nullptr, ins, &tin, 1, outs, 1, &tout);
+    bench_ms_ += std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - t0).count();
+    bench_n_++;
     st->api->ReleaseValue(tin);
     if (status) {
         const char* msg = st->api->GetErrorMessage(status);
@@ -339,9 +435,29 @@ bool SegProcessor::process_frame(const unsigned char* rgb,
     int omw = odims.back(), omh = odims[odims.size() - 2];
     float* mask = nullptr;
     st->api->GetTensorMutableData(tout, (void**)&mask);
+    // cache the mask for reuse between inference frames
+    last_mask->assign(mask, mask + (size_t)omw * omh);
+    *last_w = omw;
+    *last_h = omh;
 
-    // composite
+    return compose(rgb, out, mask, omw, omh, tout, st);
+}
+
+// shared composite: person over the chosen background, mask upsampled bilinear
+bool SegProcessor::compose(const unsigned char* rgb,
+                           std::vector<unsigned char>& out,
+                           const float* mask, int omw, int omh,
+                           void* tout, void* st_v) {
+    auto* st = (OrtState*)st_v;
+    std::vector<unsigned char> blurred;
     if (params_.mode == "blur") blur_rgb(rgb, w_, h_, blurred);
+    std::vector<unsigned char> vidbg;
+    bool have_vid = false;
+    if (params_.mode == "video") {
+        std::lock_guard<std::mutex> lk(bg_mu_);
+        have_vid = bg_ready_;
+        if (have_vid) vidbg = latest_bg_;
+    }
     out.resize((size_t)w_ * h_ * 3);
     for (int y = 0; y < h_; ++y) {
         float my = (float)y / h_ * omh - 0.5f;
@@ -356,6 +472,13 @@ bool SegProcessor::process_frame(const unsigned char* rgb,
                 bgc[0] = blurred[o]; bgc[1] = blurred[o + 1]; bgc[2] = blurred[o + 2];
             } else if (params_.mode == "image") {
                 bgc[0] = bg_image_[o]; bgc[1] = bg_image_[o + 1]; bgc[2] = bg_image_[o + 2];
+            } else if (params_.mode == "video") {
+                if (have_vid) {
+                    bgc[0] = vidbg[o]; bgc[1] = vidbg[o + 1]; bgc[2] = vidbg[o + 2];
+                } else {
+                    bgc[0] = params_.color[0]; bgc[1] = params_.color[1];
+                    bgc[2] = params_.color[2];
+                }
             } else if (params_.mode == "gradient") {
                 float f = 1.0f - 0.8f * ((float)y / h_);
                 bgc[0] = clamp255(params_.color[0] * f);
@@ -368,7 +491,7 @@ bool SegProcessor::process_frame(const unsigned char* rgb,
                 out[o + c] = clamp255(person[c] * m + bgc[c] * (1.f - m));
         }
     }
-    st->api->ReleaseValue(tout);
+    if (tout) st->api->ReleaseValue((OrtValue*)tout);
     return true;
 }
 

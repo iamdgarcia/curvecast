@@ -66,7 +66,7 @@ bool Session::start(const json& cfg) {
     std::string model_path = cfg["background"].value(
         "model_path", "models/selfie_segmentation_landscape.onnx");
     std::string virtual_cam = cfg["background"].value("virtual_camera", "");
-    if (mode != "none" && !seg::supported(model_path)) {
+    if (mode != "none" && mode != "key" && !seg::supported(model_path)) {
         state_ = "error";
         error_ = "background removal unavailable: needs onnxruntime (set "
                  "CURVECAST_ORT_LIB) and the model at " + model_path;
@@ -104,6 +104,7 @@ bool Session::start(const json& cfg) {
     // (+ optional v4l2loopback writer so any app sees the processed camera)
     seg::SegProcessor* processor = nullptr;
     Proc* vproc = nullptr;
+    Proc* bgproc = nullptr;
     if (mode != "none") {
         auto cap_args = pipeline::capture_command(cfg["camera"], ffmpeg_);
         Proc* cap = Proc::spawn(cap_args, false, "", true);
@@ -132,6 +133,28 @@ bool Session::start(const json& cfg) {
                 return false;
             }
         }
+        if (mode == "video") {
+            std::string vpath = cfg["background"].value("video", std::string(""));
+            if (vpath.empty()) {
+                cap->terminate(); delete cap; delete p;
+                state_ = "error";
+                error_ = "background.video is empty";
+                return false;
+            }
+            auto bargs = std::vector<std::string>{
+                ffmpeg_, "-hide_banner", "-loglevel", "error", "-nostdin",
+                "-stream_loop", "-1", "-i", vpath,
+                "-vf", "scale=" + std::to_string(cfg["camera"]["width"].get<int>()) +
+                       ":" + std::to_string(cfg["camera"]["height"].get<int>()),
+                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"};
+            bgproc = Proc::spawn(bargs, false, "", true);
+            if (!bgproc) {
+                cap->terminate(); delete cap; delete p;
+                state_ = "error";
+                error_ = "could not open background video " + vpath;
+                return false;
+            }
+        }
         seg::BgParams bp;
         bp.mode = mode;
         std::string hex = cfg["background"].value("color", std::string("#1a2233"));
@@ -139,16 +162,24 @@ bool Session::start(const json& cfg) {
             for (int i = 0; i < 3; ++i)
                 bp.color[i] = (unsigned char)std::stoi(hex.substr(1 + i * 2, 2),
                                                         nullptr, 16);
+        std::string khex = cfg["background"].value("key_color", std::string("#00b140"));
+        if (khex.size() == 7 && khex[0] == '#')
+            for (int i = 0; i < 3; ++i)
+                bp.key[i] = (unsigned char)std::stoi(khex.substr(1 + i * 2, 2),
+                                                     nullptr, 16);
+        bp.key_tol = cfg["background"].value("key_tolerance", 60);
+        bp.every_n = cfg["background"].value("every_n", 1);
         bp.image_path = cfg["background"].value("image", std::string(""));
         processor = new seg::SegProcessor(
             cap, p, vproc, cfg["camera"]["width"].get<int>(),
-            cfg["camera"]["height"].get<int>(), model_path, bp);
+            cfg["camera"]["height"].get<int>(), model_path, bp, bgproc);
         processor->start();
     }
 
     delete proc_;
     proc_ = p;
     vproc_ = vproc;
+    bgproc_ = bgproc;
     processor_ = processor;
     if (monitor_) { monitor_->detach(); delete monitor_; }
     monitor_ = new std::thread([this, p, secrets] { monitor_loop(p, secrets); });
@@ -175,6 +206,14 @@ void Session::teardown() {
         }
         delete vproc_;
         vproc_ = nullptr;
+    }
+    if (bgproc_) {
+        if (bgproc_->running()) {
+            bgproc_->terminate();
+            bgproc_->wait_exit(2000);
+        }
+        delete bgproc_;
+        bgproc_ = nullptr;
     }
     if (proc_) {
         if (proc_->running()) {

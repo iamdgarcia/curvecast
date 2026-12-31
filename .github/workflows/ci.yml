@@ -25,6 +25,8 @@ jobs:
         run: ./curvecast --smoke
       - name: "E2E smoke-seg (segmentation: lavfi camera -> ONNX -> encode)"
         run: LD_LIBRARY_PATH=$ORT_DIR/lib ./curvecast --smoke-seg
+      - name: "E2E smoke-key (chroma key, zero ML)"
+        run: LD_LIBRARY_PATH=$ORT_DIR/lib ./curvecast --smoke-key
       - name: Panel smoke (routes + honest 409)
         run: |
           ./curvecast --port 8127 & SRV=$!

@@ -40,6 +40,7 @@ private:
     long started_at_ = 0;          // unix seconds
     Proc* proc_ = nullptr;         // encoder
     Proc* vproc_ = nullptr;        // virtual-camera writer (v4l2loopback)
+    Proc* bgproc_ = nullptr;       // background video decoder
     seg::SegProcessor* processor_ = nullptr;
     std::thread* monitor_ = nullptr;
     std::deque<std::string> tail_;

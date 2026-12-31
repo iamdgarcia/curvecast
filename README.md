@@ -134,14 +134,29 @@ key and server URL for every stream** (CurveCast keeps the last one saved, but
 you will paste a new one each time), and portrait streaming (1080x1920) is a
 separate setup CurveCast does not cover yet; use the normal landscape layout.
 
-## Background removal (native, v0.2.1) and the virtual camera
+## Background removal (native) and the virtual camera
 
-CurveCast ships a 0.46 MB mediapipe selfie-segmentation model (vendored in
-`models/`, from onnx-community/mediapipe_selfie_segmentation_landscape) and
-runs it with onnxruntime, loaded at runtime with `dlopen`/`LoadLibrary` so the
-binary keeps no link-time dependency. Pick a background mode in the panel:
-blur, studio color, gradient, or your own image, and the person is composited
-over it before the single encode.
+Pick a background mode in the panel: blur, studio color, gradient, your own
+photo (JPG/PNG, decoded by a vendored stb_image), a looping video (decoded by
+a helper ffmpeg), a physical green screen (chroma key, pure color math, no
+model at all), or a solid #00FF00 matte for OBS to chroma-key into true
+transparency. Everything composites before the single encode.
+
+### Which segmentation model? (evaluated 31-dic)
+
+| Model | Size | CPU/frame (640x360 -> model res, corporate laptop) | Verdict |
+|---|---|---|---|
+| **selfie-seg landscape** (shipped) | 0.46 MB | **~5-7 ms** (~150 fps headroom) | default: lightest that works |
+| chroma key (physical green screen) | 0 MB | ~0 ms (color math) | the actual lightest option, no ML |
+| mediapipe multiclass (hair/skin) | ~16 MB | ~15-25 ms | better hair edges, not worth it by default |
+| MODNet matting | ~25 MB | ~30-80 ms | nicest alpha for post-production |
+| YOLOv8n-seg | ~7 MB | ~20-40 ms + NMS/protos decode | **not recommended here**: instance masks + NMS complexity for a fixed single-person framing |
+
+The model is vendored in `models/` (from
+onnx-community/mediapipe_selfie_segmentation_landscape) and runs with
+onnxruntime loaded at runtime (`dlopen`/`LoadLibrary`), so the binary keeps no
+link-time dependency. `background.every_n` runs inference every N frames and
+reuses the mask in between (2 halves the model cost, invisible at 30 fps).
 
 Standalone mode (`curvecut`): the same engine without the panel, writing the
 processed camera to a v4l2loopback virtual camera, so Substack Live in the

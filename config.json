@@ -25,7 +25,11 @@
     "color": "#1a2233",
     "image": "",
     "model_path": "models/selfie_segmentation_landscape.onnx",
-    "virtual_camera": ""
+    "virtual_camera": "",
+    "video": "",
+    "key_color": "#00b140",
+    "key_tolerance": 60,
+    "every_n": 1
   },
   "video": {
     "encoder": "libx264",
