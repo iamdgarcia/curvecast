@@ -1,58 +1,17 @@
 {
   "scene": "camera",
-  "camera": {
-    "device": "/dev/video0",
-    "width": 1280,
-    "height": 720,
-    "fps": 30
-  },
-  "screen": {
-    "display": ":0.0",
-    "width": 1920,
-    "height": 1080,
-    "fps": 30
-  },
-  "audio": {
-    "device": "default"
-  },
-  "pip": {
-    "position": "br",
-    "width": 480,
-    "margin": 24
-  },
-  "background": {
-    "mode": "none",
-    "color": "#1a2233",
-    "image": ""
-  },
-  "video": {
-    "bitrate_k": 4500,
-    "preset": "veryfast",
-    "gop": 60
-  },
+  "camera": { "device": "/dev/video0", "width": 1280, "height": 720, "fps": 30 },
+  "screen": { "display": ":0.0", "width": 1920, "height": 1080, "fps": 30 },
+  "audio": { "device": "default" },
+  "pip": { "position": "br", "width": 480, "margin": 24 },
+  "background": { "mode": "none", "color": "#1a2233", "image": "" },
+  "video": { "bitrate_k": 4500, "preset": "veryfast", "gop": 60 },
   "outputs": {
-    "twitch": {
-      "enabled": false,
-      "url": "rtmp://live.twitch.tv/app",
-      "key": "TESTKEY"
-    },
-    "youtube": {
-      "enabled": false,
-      "url": "rtmp://a.rtmp.youtube.com/live2",
-      "key": ""
-    },
-    "kick": {
-      "enabled": false,
-      "url": "rtmps://fa723fc1b171.global-contribute.live-video.net/app",
-      "key": ""
-    },
-    "custom": {
-      "enabled": false,
-      "url": "",
-      "key": ""
-    }
+    "twitch":   { "enabled": false, "url": "rtmp://live.twitch.tv/app", "key": "" },
+    "youtube":  { "enabled": false, "url": "rtmp://a.rtmp.youtube.com/live2", "key": "" },
+    "kick":     { "enabled": false, "url": "rtmps://fa723fc1b171.global-contribute.live-video.net/app", "key": "" },
+    "substack": { "enabled": false, "url": "rtmp://global-live.mux.com:5252/app", "key": "" },
+    "custom":   { "enabled": false, "url": "", "key": "" }
   },
-  "record": {
-    "enabled": true
-  }
+  "record": { "enabled": true }
 }

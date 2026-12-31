@@ -111,7 +111,8 @@
       <button id="go">GO LIVE</button>
       <button id="stop" disabled>STOP</button>
     </div>
-    <p class="hint">Stream keys are stored in your local config.json and never sent back to this page.</p>
+    <p class="hint">Stream keys are stored in your local config.json and never sent back to this page.<br>
+    Substack: generate a fresh key for every stream (dashboard, Create, Live video, "Go live with stream key") and paste the server URL shown there.</p>
   </div>
 </div>
 
@@ -119,7 +120,7 @@
 let S = null, hls = null;
 
 const $ = id => document.getElementById(id);
-const platforms = [["twitch","Twitch"],["youtube","YouTube"],["kick","Kick"],["custom","Custom RTMP"]];
+const platforms = [["twitch","Twitch"],["youtube","YouTube"],["kick","Kick"],["substack","Substack"],["custom","Custom RTMP"]];
 
 async function api(p, body){
   const r = await fetch(p, body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : undefined);

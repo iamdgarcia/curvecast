@@ -18,10 +18,13 @@ PIP_POS = {
 }
 
 # Well-known RTMP ingest endpoints (config defaults; all editable).
+# Substack: ingest runs on MUX; the dashboard shows the exact server URL + a
+# fresh stream key per stream (Create -> Live video -> Go live with stream key).
 DEFAULT_OUTPUTS = {
     "twitch": {"enabled": False, "url": "rtmp://live.twitch.tv/app", "key": ""},
     "youtube": {"enabled": False, "url": "rtmp://a.rtmp.youtube.com/live2", "key": ""},
     "kick": {"enabled": False, "url": "rtmps://fa723fc1b171.global-contribute.live-video.net/app", "key": ""},
+    "substack": {"enabled": False, "url": "rtmp://global-live.mux.com:5252/app", "key": ""},
     "custom": {"enabled": False, "url": "", "key": ""},
 }
 
@@ -50,7 +53,7 @@ def tee_spec(outputs, record_path=None, hls_path=None):
 
 def enabled_outputs(cfg):
     outs = cfg["outputs"]
-    return [outs[name] for name in ("twitch", "youtube", "kick", "custom")
+    return [outs[name] for name in ("twitch", "youtube", "kick", "substack", "custom")
             if name in outs and outs[name].get("enabled")
             and outs[name].get("url")]
 

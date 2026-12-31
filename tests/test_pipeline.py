@@ -87,6 +87,18 @@ def test_redact():
     assert pipeline.redact("clean", "") == "clean"
 
 
+def test_substack_platform_defaults():
+    sub = pipeline.DEFAULT_OUTPUTS["substack"]
+    assert sub["url"].startswith("rtmp://global-live.mux.com")
+    assert sub["enabled"] is False and sub["key"] == ""
+    cfg = {"outputs": {"substack": {"enabled": True,
+                                    "url": sub["url"], "key": "S"}}}
+    outs = pipeline.enabled_outputs(cfg)
+    assert len(outs) == 1 and outs[0]["key"] == "S"
+    spec = pipeline.tee_spec(outs)
+    assert spec.startswith("[f=flv:onfail=ignore]rtmp://global-live.mux.com:5252/app/S")
+
+
 def test_config_tri_state_keys():
     from curvecast.config import Config
     import json, tempfile, os

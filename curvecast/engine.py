@@ -147,7 +147,7 @@ class Session:
             "uptime_s": int(time.time() - self.started_at) if self.started_at else 0,
             "diagnostics": list(self.tail)[-8:],
             "recording": self.cfg["record"].get("enabled", False),
-            "outputs": [n for n in ("twitch", "youtube", "kick", "custom")
+            "outputs": [n for n in ("twitch", "youtube", "kick", "substack", "custom")
                         if self.cfg["outputs"].get(n, {}).get("enabled")],
         }
 

@@ -4,10 +4,10 @@
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **What you get:** a lightweight live streaming and recording studio for Ubuntu.
-One FFmpeg encode fanned out to Twitch, YouTube, Kick and any custom RTMP at
-the same time. One-click camera detection, background removal so the person
-stays in focus, local MP4 recording and a browser control panel with a live
-preview. No Electron, no OBS, no heavy stack: Python stdlib plus FFmpeg.
+One FFmpeg encode fanned out to Twitch, YouTube, Kick, Substack and any custom
+RTMP at the same time. One-click camera detection, background removal so the
+person stays in focus, local MP4 recording and a browser control panel with a
+live preview. No Electron, no OBS, no heavy stack: Python stdlib plus FFmpeg.
 
 **What you do:** install, run `python3 -m curvecast`, open
 `http://127.0.0.1:8080`, pick your camera and platforms, press GO LIVE.
@@ -33,9 +33,10 @@ N sinks.
                   ┌─> [f=flv]  rtmp://live.twitch.tv/app/<key>
                   ├─> [f=flv]  rtmp://a.rtmp.youtube.com/live2/<key>
 camera ─┐         ├─> [f=flv]  rtmps://…live-video.net/app/<key>   (Kick)
-        ├─ ffmpeg ─┤
-screen ─┘  x264    ├─> [f=mp4]  recordings/rec-20260604-2103.mp4
-audio  ─┘  + aac   └─> [f=hls]  local preview in the control panel
+        ├─ ffmpeg ─┼─> [f=flv]  rtmp://global-live.mux.com:5252/app  (Substack)
+screen ─┘  x264    │
+audio  ─┘  + aac   ├─> [f=mp4]  recordings/rec-20260604-2103.mp4
+                   └─> [f=hls]  local preview in the control panel
 ```
 
 With background removal on, the camera enters the encoder as a processed
@@ -89,11 +90,32 @@ sudo cp curvecast.service /etc/systemd/system/
 sudo systemctl enable --now curvecast
 ```
 
+## Going live on Substack
+
+Substack accepts external software through their RTMP integration (they ingest
+through MUX, same as Streamyard or OBS do). The flow per the [official
+guide](https://support.substack.com/hc/en-us/articles/32070353475860-Live-video-on-Substack-via-RTMP):
+
+1. In your Substack desktop dashboard: **Create**, then **Live video**, then
+   **Go live with stream key**. Generate the key (or schedule the stream).
+2. Copy the **server URL** and **stream key** the dashboard shows you.
+3. In CurveCast, enable the **Substack** destination, paste that server URL
+   (the default `rtmp://global-live.mux.com:5252/app` is MUX's standard
+   ingest; the dashboard value always wins) and the key.
+4. Press **GO LIVE**. The stream appears at the top of your publication and in
+   the Substack app, with notification emails handled by Substack.
+
+Two things to know, straight from the guide: **Substack issues a fresh stream
+key and server URL for every stream** (CurveCast keeps the last one saved, but
+you will paste a new one each time), and portrait streaming (1080x1920) is a
+separate setup CurveCast does not cover yet; use the normal landscape layout.
+
 ## Features
 
 | Feature | How it works |
 |---|---|
 | Multi-platform streaming | FFmpeg `tee` muxer, one encode to N RTMP sinks, `onfail=ignore` so one dead platform never kills the rest |
+| Substack live | RTMP ingest via MUX: generate a stream key in your dashboard, CurveCast fans the same encode to your publication and the Substack app |
 | Easy camera connection | `/dev/video*` scan with supported formats from `v4l2-ctl`, resolution and fps pickers, rescan button |
 | Background removal | mediapipe selfie segmentation on CPU: blur, solid studio color, vertical gradient, or your own image behind you |
 | Recording | Same encode tee'd to a timestamped MP4, listed and downloadable from the panel |
