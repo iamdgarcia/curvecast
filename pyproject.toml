@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "curvecast"
+version = "0.1.0"
+description = "Lightweight multi-platform streaming studio for Ubuntu: one FFmpeg encode, many platforms, camera background removal"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Daniel Garcia Pena" }]
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+bg = ["mediapipe>=0.10"]   # background removal (brings opencv)
+
+[project.scripts]
+curvecast = "curvecast.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["curvecast*"]

@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python tests/test_pipeline.py
+      - name: Engine smoke (builders import, session guards)
+        run: |
+          python -c "
+          from curvecast import pipeline, config, engine, server
+          c = config.Config('config.json')
+          outs = pipeline.enabled_outputs(c)
+          assert outs == [], 'fresh config must have no enabled outputs'
+          print('smoke OK: builders import, config parses, no outputs on by default')
+          "

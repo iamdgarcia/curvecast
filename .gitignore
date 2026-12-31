@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+runtime/
+recordings/
+*.mp4
+*.m3u8
+*.ts
+config.local.json
