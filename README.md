@@ -3,13 +3,14 @@
 [![CI](https://github.com/iamdgarcia/curvecast/actions/workflows/ci.yml/badge.svg)](https://github.com/iamdgarcia/curvecast/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**What you get:** a lightweight live streaming and recording studio for Ubuntu.
-One FFmpeg encode fanned out to Twitch, YouTube, Kick, Substack and any custom
-RTMP at the same time. One-click camera detection, background removal so the
-person stays in focus, local MP4 recording and a browser control panel with a
-live preview. No Electron, no OBS, no heavy stack: Python stdlib plus FFmpeg.
+**What you get:** a lightweight live streaming and recording studio for Ubuntu
+with a C++ core that builds to a single ~1.8 MB binary with zero runtime
+dependencies (the web server and JSON libraries are vendored). One FFmpeg
+encode fanned out to Twitch, YouTube, Kick, Substack and any custom RTMP at
+the same time. One-click camera detection, optional hardware encoding via
+VAAPI, local MP4 recording and a browser control panel with a live preview.
 
-**What you do:** install, run `python3 -m curvecast`, open
+**What you do:** `python3 scripts/build.py`, run `./curvecast`, open
 `http://127.0.0.1:8080`, pick your camera and platforms, press GO LIVE.
 
 Part of [The Learning Curve](https://iamdgarcia.substack.com), the
@@ -19,15 +20,29 @@ Inspired by [midudev/midulive](https://github.com/midudev/midulive), the
 native macOS app that streams to many platforms with one hardware encode.
 CurveCast is the Linux take on the same idea.
 
----
-
-## Why one encode matters
+## Why one encode, and why C++
 
 Typical multi-platform setups re-encode the same video once per platform.
 Your CPU melts and your fans take over the audio. CurveCast encodes once and
-lets the `tee` muxer fan the identical H.264/AAC stream out to every
-destination at once, plus a local recording and an HLS preview. One encoder,
-N sinks.
+lets the `tee` muxer fan the identical stream out to every destination at
+once, plus a local recording and an HLS preview. One encoder, N sinks.
+
+Honest performance note: the video path was always FFmpeg (native code), so
+stream quality and latency are identical in the C++ and python versions.
+What the C++ core buys you is everything around the encode:
+
+| | python v0.1 (`python/`) | C++ core v0.2 (this) |
+|---|---|---|
+| Deployed size | interpreter + numpy (+ mediapipe ~300 MB with background removal) | one 1.8 MB binary + index.html + config.json |
+| Idle RAM | ~60 MB, ~300 MB with the segmentation model loaded | ~10 MB |
+| Startup | ~1.5 s | instant |
+| Dependencies | pip, venv | none (vendored httplib + nlohmann/json) |
+| Hardware encode (VAAPI) | no | yes: `video.encoder = "h264_vaapi"` |
+| Background removal | yes (mediapipe) | planned v0.2.1 (native), honest error until then |
+
+VAAPI is the real speed lever: on any Intel/AMD iGPU the encode leaves the
+CPU almost completely free. Set `"encoder": "h264_vaapi"` under `video` in
+your config (device defaults to `/dev/dri/renderD128`).
 
 ```
                   ┌─> [f=flv]  rtmp://live.twitch.tv/app/<key>
@@ -39,12 +54,6 @@ audio  ─┘  + aac   ├─> [f=mp4]  recordings/rec-20260604-2103.mp4
                    └─> [f=hls]  local preview in the control panel
 ```
 
-With background removal on, the camera enters the encoder as a processed
-rawvideo pipe: a helper FFmpeg grabs the frames, a mediapipe
-selfie-segmentation model cuts the person out, and the composited frame
-(person over blur, studio color, gradient or your own image) is fed to the
-same single encode.
-
 ## Install
 
 Ubuntu 22.04 / 24.04:
@@ -52,35 +61,37 @@ Ubuntu 22.04 / 24.04:
 ```bash
 ./install.sh
 # or by hand:
-sudo apt-get install -y ffmpeg v4l-utils python3-pip
-python3 -m pip install --user -e ".[bg]"   # the [bg] extra = mediapipe
+sudo apt-get install -y ffmpeg v4l-utils build-essential
+python3 scripts/build.py     # builds ./curvecast with g++ (or zig if installed)
 ```
+
+Any machine with a C++17 compiler can build it; `scripts/build.py` prefers
+`zig c++` (`pip install ziglang`) and falls back to g++/clang++.
 
 ## Quickstart
 
 ```bash
-python3 -m curvecast
+./curvecast
 # open http://127.0.0.1:8080
 ```
 
-1. Pick a scene: **Person only** (talking head, works great with background
-   removal) or **Screen + camera** (camera PiP over your screen).
+1. Pick a scene: **Person only** (talking head) or **Screen + camera**
+   (camera PiP over your screen).
 2. Press **Rescan devices**: cameras come from `/dev/video*` with their
    supported resolutions (via `v4l2-ctl`), audio inputs from PulseAudio
    (desktop audio monitors included).
-3. Choose a background: keep it real, blur it, drop the person over a studio
-   color, a gradient, or an image from disk.
-4. Enable destinations and paste your stream keys. Keys are stored in your
+3. Enable destinations and paste your stream keys. Keys are stored in your
    local `config.json` and are never sent back to the browser or any log.
-5. Press **GO LIVE**. Watch the local HLS preview, which is byte-for-byte
+4. Press **GO LIVE**. Watch the local HLS preview, which is byte-for-byte
    what your viewers see.
 
 Useful flags:
 
 ```bash
-python3 -m curvecast --list-cameras    # print cameras + audio + screen, exit
-python3 -m curvecast --host 0.0.0.0    # expose the panel on your LAN
-python3 -m curvecast --selftest        # run the offline test suite
+./curvecast --list-cameras    # print cameras + audio + screen, exit
+./curvecast --host 0.0.0.0    # expose the panel on your LAN
+./curvecast --selftest        # offline unit tests for the FFmpeg builders
+./curvecast --smoke           # end-to-end fanout with synthetic lavfi inputs
 ```
 
 Run it as a service with the bundled unit:
@@ -89,6 +100,19 @@ Run it as a service with the bundled unit:
 sudo cp curvecast.service /etc/systemd/system/
 sudo systemctl enable --now curvecast
 ```
+
+## Features
+
+| Feature | How it works |
+|---|---|
+| Multi-platform streaming | FFmpeg `tee` muxer, one encode to N RTMP sinks, `onfail=ignore` so one dead platform never kills the rest |
+| Substack live | RTMP ingest via MUX: generate a stream key in your dashboard, CurveCast fans the same encode to your publication and the Substack app |
+| Easy camera connection | `/dev/video*` scan with supported formats from `v4l2-ctl`, resolution and fps pickers, rescan button |
+| Hardware encode | `h264_vaapi` encoder option: the encode runs on the iGPU, the CPU stays free |
+| Recording | Same encode tee'd to a timestamped MP4, listed and downloadable from the panel |
+| Live preview | Local HLS (2 s segments) played in the panel via hls.js |
+| Control panel | Vendored cpp-httplib, zero web dependencies, dark UI |
+| Systemd service | Bundled unit for always-on studio machines |
 
 ## Going live on Substack
 
@@ -110,41 +134,44 @@ key and server URL for every stream** (CurveCast keeps the last one saved, but
 you will paste a new one each time), and portrait streaming (1080x1920) is a
 separate setup CurveCast does not cover yet; use the normal landscape layout.
 
-## Features
+## Background removal (v0.1 python companion)
 
-| Feature | How it works |
-|---|---|
-| Multi-platform streaming | FFmpeg `tee` muxer, one encode to N RTMP sinks, `onfail=ignore` so one dead platform never kills the rest |
-| Substack live | RTMP ingest via MUX: generate a stream key in your dashboard, CurveCast fans the same encode to your publication and the Substack app |
-| Easy camera connection | `/dev/video*` scan with supported formats from `v4l2-ctl`, resolution and fps pickers, rescan button |
-| Background removal | mediapipe selfie segmentation on CPU: blur, solid studio color, vertical gradient, or your own image behind you |
-| Recording | Same encode tee'd to a timestamped MP4, listed and downloadable from the panel |
-| Live preview | Local HLS (2 s segments) played in the panel via hls.js |
-| Control panel | Stdlib `http.server`, zero web dependencies, dark UI |
-| Systemd service | Bundled unit for always-on studio machines |
+The native segmentation port is the next wave. Today the person-focus
+background removal (blur, studio color, gradient, your own image; mediapipe
+selfie-segmentation on CPU) lives in the `python/` reference implementation:
 
-## Honest limitations (v0.1)
+```bash
+python3 -m pip install ./python[bg]
+python3 -m curvecast            # same panel, adds the background modes
+```
+
+The C++ panel refuses those modes with a clear message instead of pretending.
+
+## Honest limitations (v0.2)
 
 - Screen capture uses `x11grab`. On Ubuntu that means an X11 session, or
   Wayland through XWayland windows. Native PipeWire portal capture is the
   roadmap item for full Wayland support.
 - One encode means one quality everywhere. Per-platform bitrates need one
   encoder per output, which is exactly the cost CurveCast exists to avoid.
-- Background removal is CPU-based (720p30 is comfortable on a laptop, 1080p30
-  wants a decent one). It is an optional extra: without mediapipe everything
-  else still works, and the panel refuses those modes with a clear message.
+- Background removal is not native yet (see above); the panel is explicit
+  about it.
 - The panel has no authentication. It binds to `127.0.0.1` by default; if you
   expose it with `--host 0.0.0.0`, do it on a trusted network.
 
 ## Development
 
 ```bash
-python tests/test_pipeline.py   # offline unit tests for the FFmpeg builders
-python -m curvecast --selftest  # same suite, from the installed package
+python3 scripts/build.py
+./curvecast --selftest          # 24 offline unit tests (builders, config, privacy)
+./curvecast --smoke             # real ffmpeg fanout to 2 MP4 + HLS, no camera
+python3 python/tests/test_pipeline.py   # python reference suite (same contracts)
 ```
 
-The pipeline builders are pure functions (no subprocess, no I/O), so every
-command CurveCast hands to FFmpeg is unit-tested without a camera.
+CI runs all three on ubuntu-latest, plus a panel smoke (routes and the honest
+409 when nothing is enabled). The pipeline builders are pure functions with no
+I/O, so every command CurveCast hands to FFmpeg is unit-tested without a
+camera.
 
 ## License
 

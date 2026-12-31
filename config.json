@@ -5,7 +5,8 @@
   "audio": { "device": "default" },
   "pip": { "position": "br", "width": 480, "margin": 24 },
   "background": { "mode": "none", "color": "#1a2233", "image": "" },
-  "video": { "bitrate_k": 4500, "preset": "veryfast", "gop": 60 },
+  "video": { "encoder": "libx264", "bitrate_k": 4500, "preset": "veryfast", "gop": 60,
+             "vaapi_device": "/dev/dri/renderD128" },
   "outputs": {
     "twitch":   { "enabled": false, "url": "rtmp://live.twitch.tv/app", "key": "" },
     "youtube":  { "enabled": false, "url": "rtmp://a.rtmp.youtube.com/live2", "key": "" },

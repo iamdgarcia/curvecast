@@ -1,12 +1,12 @@
 [Unit]
-Description=CurveCast lightweight streaming studio
+Description=CurveCast lightweight streaming studio (C++ core)
 After=network.target
 
 [Service]
 Type=simple
 User=%i
 WorkingDirectory=/opt/curvecast
-ExecStart=/usr/bin/python3 -m curvecast --host 0.0.0.0 --port 8080
+ExecStart=/usr/local/bin/curvecast --config /opt/curvecast/config.json --host 0.0.0.0 --port 8080
 Restart=on-failure
 RestartSec=3
 

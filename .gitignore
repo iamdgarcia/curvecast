@@ -2,7 +2,11 @@ __pycache__/
 *.pyc
 runtime/
 recordings/
+live/
 *.mp4
 *.m3u8
 *.ts
 config.local.json
+curvecast
+curvecast.exe
+*.pdb

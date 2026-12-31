@@ -1,0 +1,153 @@
+// engine.cpp
+#include "engine.h"
+#include "pipeline.h"
+#include <chrono>
+#include <filesystem>
+#include <ctime>
+
+namespace fs = std::filesystem;
+
+Session::Session(const std::string& base_dir, const std::string& ffmpeg)
+    : base_(base_dir), ffmpeg_(ffmpeg.empty() ? "ffmpeg" : ffmpeg) {}
+
+std::string Session::sanitize(const std::string& s) {
+    // ffmpeg stderr may carry locale bytes; JSON must be valid UTF-8.
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s)
+        out += (c < 0x20 && c != '\t') ? ' ' : (char)c;
+    for (auto& c : out)
+        if ((unsigned char)c > 0x7e) c = '?';
+    return out;
+}
+
+std::string Session::stream_key(const json& cfg) {
+    std::string best;
+    for (const auto& o : pipeline::enabled_outputs(cfg)) {
+        std::string k = o.value("key", "");
+        if (k.size() > best.size()) best = k;
+    }
+    return best;
+}
+
+void Session::monitor_loop(Proc* p, std::vector<std::string> secrets) {
+    std::string line;
+    while (p->read_err_line(line)) {
+        if (line.empty()) continue;
+        std::lock_guard<std::mutex> lk(mu_);
+        tail_.push_back(sanitize(pipeline::redact(line, secrets)));
+        if (tail_.size() > 20) tail_.pop_front();
+    }
+    // process exited: if we were live, surface it honestly
+    std::lock_guard<std::mutex> lk(mu_);
+    if (state_ == "live") {
+        state_ = "error";
+        error_ = "encoder exited (see diagnostics)";
+    }
+}
+
+bool Session::start(const json& cfg) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (proc_ && proc_->running()) return false;
+
+    std::string mode = cfg["background"].value("mode", "none");
+    std::string scene = cfg.value("scene", "camera");
+    json outputs = pipeline::enabled_outputs(cfg);
+    bool record = cfg["record"].value("enabled", false);
+
+    if (outputs.empty() && !record) {
+        state_ = "error";
+        error_ = "no destinations enabled and recording off: nothing to run";
+        return false;
+    }
+    if (mode != "none") {
+        // native segmentation lands in the next wave; be honest, don't pretend
+        state_ = "error";
+        error_ = "background removal is not built into this binary yet "
+                 "(v0.2 core): use mode none, or the python/ companion";
+        return false;
+    }
+
+    std::error_code ec;
+    fs::create_directories(base_ + "/recordings", ec);
+    fs::create_directories(base_ + "/live", ec);
+
+    std::string record_path, hls_path = base_ + "/live/preview.m3u8";
+    if (record) {
+        std::time_t t = std::time(nullptr);
+        char stamp[32];
+        std::strftime(stamp, sizeof(stamp), "rec-%Y%m%d-%H%M%S.mp4",
+                      std::localtime(&t));
+        record_path = base_ + "/recordings/" + stamp;
+    }
+
+    std::vector<std::string> secrets;
+    for (const auto& o : outputs) secrets.push_back(o.value("key", ""));
+
+    auto args = pipeline::build_command(
+        scene, cfg["camera"], cfg["screen"], cfg["audio"], cfg["pip"],
+        cfg["video"], outputs, record_path, hls_path, "none", ffmpeg_);
+
+    Proc* p = Proc::spawn(args, false);
+    if (!p) {
+        state_ = "error";
+        error_ = "could not spawn ffmpeg (" + ffmpeg_ + "): is it installed?";
+        return false;
+    }
+    delete proc_;
+    proc_ = p;
+    if (monitor_) { monitor_->detach(); delete monitor_; }
+    monitor_ = new std::thread([this, p, secrets] { monitor_loop(p, secrets); });
+
+    scene_ = scene;
+    mode_ = "none";
+    started_at_ = (long)std::time(nullptr);
+    state_ = "live";
+    error_.clear();
+    return true;
+}
+
+void Session::teardown() {
+    if (proc_) {
+        if (proc_->running()) {
+            proc_->terminate();
+            if (!proc_->wait_exit(4000)) proc_->kill_hard();
+        }
+        delete proc_;
+        proc_ = nullptr;
+    }
+}
+
+bool Session::stop() {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!proc_ || !proc_->running()) {
+        state_ = "idle";
+        started_at_ = 0;
+        return false;
+    }
+    teardown();
+    state_ = "idle";
+    started_at_ = 0;
+    return true;
+}
+
+bool Session::running() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return proc_ && proc_->running();
+}
+
+json Session::status() {
+    std::lock_guard<std::mutex> lk(mu_);
+    json s;
+    s["state"] = state_;
+    s["error"] = error_.empty() ? nullptr : json(error_);
+    s["scene"] = scene_.empty() ? nullptr : json(scene_);
+    s["background"] = mode_.empty() ? nullptr : json(mode_);
+    s["uptime_s"] = started_at_ ? (long)std::time(nullptr) - started_at_ : 0;
+    s["diagnostics"] = json::array();
+    size_t from = tail_.size() > 8 ? tail_.size() - 8 : 0;
+    for (size_t i = from; i < tail_.size(); ++i) s["diagnostics"].push_back(tail_[i]);
+    return s;
+}
+
+std::string Session::last_error() const { return error_; }

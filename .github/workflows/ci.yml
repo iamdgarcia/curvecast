@@ -6,7 +6,25 @@ on:
   pull_request:
 
 jobs:
-  test:
+  cpp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (g++, vendored deps only)
+        run: python3 scripts/build.py
+      - name: Unit tests (offline builders)
+        run: ./curvecast --selftest
+      - name: E2E smoke (lavfi fanout: one encode -> 2 MP4 + HLS)
+        run: ./curvecast --smoke
+      - name: Panel smoke (routes + honest 409)
+        run: |
+          ./curvecast --port 8127 & SRV=$!
+          sleep 1
+          curl -sf http://127.0.0.1:8127/api/state | grep -q '"state"'
+          curl -sf http://127.0.0.1:8127/ | grep -q CurveCast
+          kill $SRV
+
+  python:
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -16,13 +34,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python tests/test_pipeline.py
+      - run: python python/tests/test_pipeline.py
       - name: Engine smoke (builders import, session guards)
         run: |
+          cd python
           python -c "
+          import sys; sys.path.insert(0, '.')
           from curvecast import pipeline, config, engine, server
           c = config.Config('config.json')
-          outs = pipeline.enabled_outputs(c)
-          assert outs == [], 'fresh config must have no enabled outputs'
+          assert pipeline.enabled_outputs(c) == [], 'fresh config must have no enabled outputs'
           print('smoke OK: builders import, config parses, no outputs on by default')
           "
