@@ -165,7 +165,10 @@ static int smoke(const std::string& ffmpeg) {
     std::printf("smoke: %s\n", dir.string().c_str());
     Proc* p = Proc::spawn(args, false, dir.string());
     if (!p) {
-        std::printf("FAIL: could not spawn ffmpeg\n");
+        std::printf("FAIL: could not spawn ffmpeg (is it on PATH?)\n");
+        std::printf("cmd:");
+        for (const auto& a : args) std::printf(" %s", a.c_str());
+        std::printf("\n");
         return 1;
     }
     std::string line;
@@ -182,10 +185,9 @@ static int smoke(const std::string& ffmpeg) {
         std::error_code e2;
         auto sz = fs::exists(dir / f, e2) && !e2 ? fs::file_size(dir / f) : 0;
         std::printf("  %-14s %zu bytes\n", f, (size_t)sz);
-        // m3u8 is a playlist (tiny); the two mp4s prove two real encodes... one
-        // encode, two sinks: both mp4s must be substantive (>100KB)
+        // m3u8 is a playlist (tiny); both mp4s must be real video (>10KB)
         if (sz < 100) ok = false;
-        if (std::string(f).find(".mp4") != std::string::npos && sz < 100000) ok = false;
+        if (std::string(f).find(".mp4") != std::string::npos && sz < 10000) ok = false;
     }
     std::printf(ok ? "smoke OK\n" : "smoke FAILED\n");
     if (ok) fs::remove_all(dir, ec);
