@@ -82,7 +82,9 @@ const char* DEFAULTS_JSON = R"json({
   "screen": {"display": ":0.0", "width": 1920, "height": 1080, "fps": 30},
   "audio": {"device": "default"},
   "pip": {"position": "br", "width": 480, "margin": 24},
-  "background": {"mode": "none", "color": "#1a2233", "image": ""},
+  "background": {"mode": "none", "color": "#1a2233", "image": "",
+            "model_path": "models/selfie_segmentation_landscape.onnx",
+            "virtual_camera": ""},
   "video": {"encoder": "libx264", "bitrate_k": 4500, "preset": "veryfast",
             "gop": 60, "vaapi_device": "/dev/dri/renderD128"},
   "record": {"enabled": true}

@@ -8,6 +8,7 @@
 #include <vector>
 #include "vendor/json.hpp"
 #include "proc.h"
+#include "seg.h"
 
 using json = nlohmann::json;
 
@@ -37,7 +38,9 @@ private:
     std::string error_;
     std::string scene_, mode_;
     long started_at_ = 0;          // unix seconds
-    Proc* proc_ = nullptr;
+    Proc* proc_ = nullptr;         // encoder
+    Proc* vproc_ = nullptr;        // virtual-camera writer (v4l2loopback)
+    seg::SegProcessor* processor_ = nullptr;
     std::thread* monitor_ = nullptr;
     std::deque<std::string> tail_;
 };

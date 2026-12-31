@@ -9,4 +9,6 @@ live/
 config.local.json
 curvecast
 curvecast.exe
+onnxruntime.dll
+*.pdb
 *.pdb

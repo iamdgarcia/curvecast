@@ -29,7 +29,8 @@ std::string video_filter(const std::string& scene, const json& cam,
 std::vector<std::string> camera_input_args(const json& cam);
 std::vector<std::string> pipe_input_args(const json& cam);
 std::vector<std::string> screen_input_args(const json& screen);
-std::vector<std::string> audio_input_args(const json& audio);
+std::vector<std::string> audio_input_args(const json& audio,
+                                          const std::string& source = "pulse");
 std::vector<std::string> encoder_args(const json& video);
 
 // Full argv for the encoder FFmpeg. bg_mode != "none" means input 0 is the
@@ -41,11 +42,14 @@ std::vector<std::string> build_command(const std::string& scene, const json& cam
                                        const std::string& record_path,
                                        const std::string& hls_path,
                                        const std::string& bg_mode,
-                                       const std::string& ffmpeg = "ffmpeg");
+                                       const std::string& ffmpeg = "ffmpeg",
+                                       const std::string& audio_source = "pulse");
 
 // Capture-only FFmpeg feeding raw RGB frames to the background remover.
+// source: "v4l2" (device) or "lavfi" (synthetic, for --smoke-seg).
 std::vector<std::string> capture_command(const json& cam,
-                                         const std::string& ffmpeg = "ffmpeg");
+                                         const std::string& ffmpeg = "ffmpeg",
+                                         const std::string& source = "v4l2");
 
 // --smoke: lavfi inputs (no camera needed) tee'd to two MP4s + HLS. Proves
 // the whole fanout path on any machine with ffmpeg (CI included).

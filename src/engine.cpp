@@ -38,11 +38,14 @@ void Session::monitor_loop(Proc* p, std::vector<std::string> secrets) {
         tail_.push_back(sanitize(pipeline::redact(line, secrets)));
         if (tail_.size() > 20) tail_.pop_front();
     }
-    // process exited: if we were live, surface it honestly
+    // process exited: if we were live, surface it honestly (seg error first:
+    // the model thread sets error+failed before the encoder starves and dies)
     std::lock_guard<std::mutex> lk(mu_);
     if (state_ == "live") {
         state_ = "error";
-        error_ = "encoder exited (see diagnostics)";
+        error_ = (processor_ && processor_->failed && !processor_->error.empty())
+                     ? processor_->error
+                     : "encoder exited (see diagnostics)";
     }
 }
 
@@ -60,11 +63,13 @@ bool Session::start(const json& cfg) {
         error_ = "no destinations enabled and recording off: nothing to run";
         return false;
     }
-    if (mode != "none") {
-        // native segmentation lands in the next wave; be honest, don't pretend
+    std::string model_path = cfg["background"].value(
+        "model_path", "models/selfie_segmentation_landscape.onnx");
+    std::string virtual_cam = cfg["background"].value("virtual_camera", "");
+    if (mode != "none" && !seg::supported(model_path)) {
         state_ = "error";
-        error_ = "background removal is not built into this binary yet "
-                 "(v0.2 core): use mode none, or the python/ companion";
+        error_ = "background removal unavailable: needs onnxruntime (set "
+                 "CURVECAST_ORT_LIB) and the model at " + model_path;
         return false;
     }
 
@@ -88,14 +93,63 @@ bool Session::start(const json& cfg) {
         scene, cfg["camera"], cfg["screen"], cfg["audio"], cfg["pip"],
         cfg["video"], outputs, record_path, hls_path, "none", ffmpeg_);
 
-    Proc* p = Proc::spawn(args, false);
+    Proc* p = Proc::spawn(args, mode != "none");
     if (!p) {
         state_ = "error";
         error_ = "could not spawn ffmpeg (" + ffmpeg_ + "): is it installed?";
         return false;
     }
+
+    // background removal chain: capture proc -> SegProcessor -> encoder stdin
+    // (+ optional v4l2loopback writer so any app sees the processed camera)
+    seg::SegProcessor* processor = nullptr;
+    Proc* vproc = nullptr;
+    if (mode != "none") {
+        auto cap_args = pipeline::capture_command(cfg["camera"], ffmpeg_);
+        Proc* cap = Proc::spawn(cap_args, false, "", true);
+        if (!cap) {
+            delete p;
+            state_ = "error";
+            error_ = "could not spawn capture ffmpeg";
+            return false;
+        }
+        if (!virtual_cam.empty()) {
+            auto vargs = std::vector<std::string>{
+                ffmpeg_, "-hide_banner", "-loglevel", "error", "-nostdin",
+                "-f", "rawvideo", "-pix_fmt", "rgb24",
+                "-s", std::to_string(cfg["camera"]["width"].get<int>()) + "x" +
+                       std::to_string(cfg["camera"]["height"].get<int>()),
+                "-r", std::to_string(cfg["camera"]["fps"].get<int>()),
+                "-i", "-", "-pix_fmt", "yuv420p", "-f", "v4l2", virtual_cam};
+            vproc = Proc::spawn(vargs, true);
+            if (!vproc) {
+                cap->terminate();
+                delete cap;
+                delete p;
+                state_ = "error";
+                error_ = "could not open virtual camera " + virtual_cam +
+                         " (v4l2loopback loaded? modprobe v4l2loopback)";
+                return false;
+            }
+        }
+        seg::BgParams bp;
+        bp.mode = mode;
+        std::string hex = cfg["background"].value("color", std::string("#1a2233"));
+        if (hex.size() == 7 && hex[0] == '#')
+            for (int i = 0; i < 3; ++i)
+                bp.color[i] = (unsigned char)std::stoi(hex.substr(1 + i * 2, 2),
+                                                        nullptr, 16);
+        bp.image_path = cfg["background"].value("image", std::string(""));
+        processor = new seg::SegProcessor(
+            cap, p, vproc, cfg["camera"]["width"].get<int>(),
+            cfg["camera"]["height"].get<int>(), model_path, bp);
+        processor->start();
+    }
+
     delete proc_;
     proc_ = p;
+    vproc_ = vproc;
+    processor_ = processor;
     if (monitor_) { monitor_->detach(); delete monitor_; }
     monitor_ = new std::thread([this, p, secrets] { monitor_loop(p, secrets); });
 
@@ -108,6 +162,20 @@ bool Session::start(const json& cfg) {
 }
 
 void Session::teardown() {
+    if (processor_) {
+        processor_->stop();          // joins + kills the capture proc
+        if (!processor_->error.empty()) error_ = processor_->error;
+        delete processor_;
+        processor_ = nullptr;
+    }
+    if (vproc_) {
+        if (vproc_->running()) {
+            vproc_->terminate();
+            vproc_->wait_exit(2000);
+        }
+        delete vproc_;
+        vproc_ = nullptr;
+    }
     if (proc_) {
         if (proc_->running()) {
             proc_->terminate();

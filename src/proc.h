@@ -9,7 +9,7 @@ struct Proc {
     long pid = 0;
 
     static Proc* spawn(const std::vector<std::string>& argv, bool want_stdin,
-                       const std::string& cwd = "");
+                       const std::string& cwd = "", bool want_stdout = false);
     ~Proc();
 
     bool running();                // true while alive (poll, no block)
@@ -21,4 +21,7 @@ struct Proc {
     bool read_err_line(std::string& line);
     void write_stdin(const std::string& bytes);
     void close_stdin();
+    // Blocking read from the child's stdout pipe (only when spawned with
+    // want_stdout). Returns bytes read; 0 on EOF, -1 on error.
+    long read_stdout(unsigned char* buf, size_t len);
 };

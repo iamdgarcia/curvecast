@@ -15,6 +15,6 @@ echo
 echo "Done. Start the control panel:"
 echo "  curvecast --config /opt/curvecast/config.json"
 echo "Then open http://127.0.0.1:8080"
-echo
-echo "Optional: person-focus background removal still lives in the python/"
-echo "reference implementation for now (python3 -m pip install ./python[bg])."
+# background removal runtime (onnxruntime, dlopen'd; the model is vendored):
+# curl -sL https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-linux-x64-1.20.1.tgz | tar xz -C /opt/curvecast
+# and export CURVECAST_ORT_LIB=/opt/curvecast/onnxruntime-linux-x64-1.20.1/lib/libonnxruntime.so.1

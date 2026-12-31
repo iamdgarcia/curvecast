@@ -1,6 +1,8 @@
 // main.cpp â€” CLI: serve | --list-cameras | --selftest | --smoke.
 #include <cstdio>
 #include <ctime>
+#include <thread>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -8,6 +10,7 @@
 #include "detect.h"
 #include "engine.h"
 #include "pipeline.h"
+#include "seg.h"
 #include "server.h"
 
 #ifdef _WIN32
@@ -194,12 +197,125 @@ static int smoke(const std::string& ffmpeg) {
     return ok ? 0 : 1;
 }
 
+// ---- smoke-seg: the background removal path, end to end ------------------
+// lavfi synthetic camera -> capture -> onnxruntime segmentation -> encoder.
+// Needs the model (vendored in models/) and onnxruntime (CURVECAST_ORT_LIB).
+static int smoke_seg(const std::string& ffmpeg) {
+#ifndef CC_BG
+    std::printf("smoke-seg needs a build with background removal (CC_BG)\n");
+    return 1;
+#else
+    const std::string model = "models/selfie_segmentation_landscape.onnx";
+    if (!seg::supported(model)) {
+        std::printf("FAIL: model/ort unavailable (%s, CURVECAST_ORT_LIB?)\n",
+                    model.c_str());
+        return 1;
+    }
+    auto dir = fs::temp_directory_path() /
+               ("curvecast-smoke-seg-" + std::to_string((int)time(nullptr)));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    json cam = {{"device", ""}, {"width", 640}, {"height", 360}, {"fps", 15}};
+    auto cap_args = pipeline::capture_command(cam, ffmpeg, "lavfi");
+    json video = {{"encoder", "libx264"}, {"bitrate_k", 800},
+                  {"preset", "ultrafast"}, {"gop", 30}};
+    json pip = {{"position", "br"}, {"width", 480}, {"margin", 24}};
+    // relative record name + cwd: Windows paths break the tee spec (':' and
+    // '\' get eaten) — same lesson as the fanout smoke
+    auto enc_args = pipeline::build_command(
+        "camera", cam, cam, json{{"device", "default"}}, pip, video,
+        json::array(), "seg.mp4", "", "blur", ffmpeg, "lavfi");
+    std::fprintf(stderr, "smoke-seg: %s\n", dir.string().c_str());
+    Proc* cap = Proc::spawn(cap_args, false, "", true);
+    Proc* enc = Proc::spawn(enc_args, true, dir.string());
+    if (!cap || !enc) {
+        std::printf("FAIL: spawn (ffmpeg on PATH?)\n");
+        delete cap;
+        delete enc;
+        return 1;
+    }
+    seg::BgParams bp;
+    bp.mode = "blur";
+    seg::SegProcessor proc(cap, enc, nullptr, 640, 360, model, bp);
+    proc.start();
+    std::string line;
+    while (enc->read_err_line(line)) std::fprintf(stderr, "  enc: %s\n", line.c_str());
+    std::fprintf(stderr, "enc read loop ended\n");
+    if (!enc->wait_exit(30000)) {
+        std::fprintf(stderr, "enc did not exit; killing\n");
+        enc->kill_hard();
+    }
+    proc.stop();
+    delete enc;
+    auto sz = fs::exists(dir / "seg.mp4", ec) && !ec
+                  ? fs::file_size(dir / "seg.mp4")
+                  : 0;
+    std::printf("  seg.mp4 %zu bytes | %s\n", (size_t)sz,
+                proc.error.c_str());
+    bool ok = sz > 10000 && !proc.failed;
+    std::printf(ok ? "smoke-seg OK\n" : "smoke-seg FAILED\n");
+    if (ok) fs::remove_all(dir, ec);
+    return ok ? 0 : 1;
+#endif
+}
+
+// ---- standalone curvecut: person-only virtual camera, no panel ------------
+// curvecut --bg blur --virtual /dev/video20 --camera /dev/video0
+// Any app (Substack Live in the browser, Meet, OBS) then picks the camera.
+static int run_standalone(const std::string& ffmpeg, const std::string& camera,
+                          const std::string& bg_mode, const std::string& vcam,
+                          const std::string& model) {
+#ifndef CC_BG
+    (void)ffmpeg; (void)camera; (void)bg_mode; (void)vcam; (void)model;
+    std::printf("standalone background removal needs a CC_BG build\n");
+    return 1;
+#else
+    if (!seg::supported(model)) {
+        std::printf("FAIL: model/ort unavailable (%s, CURVECAST_ORT_LIB?)\n",
+                    model.c_str());
+        return 1;
+    }
+    json cam = {{"device", camera}, {"width", 1280}, {"height", 720}, {"fps", 30}};
+    auto cap_args = pipeline::capture_command(cam, ffmpeg);
+    Proc* cap = Proc::spawn(cap_args, false, "", true);
+    Proc* v = nullptr;
+    if (!vcam.empty()) {
+        auto vargs = std::vector<std::string>{
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "1280x720",
+            "-r", "30", "-i", "-", "-pix_fmt", "yuv420p", "-f", "v4l2", vcam};
+        v = Proc::spawn(vargs, true);
+        if (!v) {
+            std::printf("FAIL: virtual camera %s (modprobe v4l2loopback)\n",
+                        vcam.c_str());
+            delete cap;
+            return 1;
+        }
+    }
+    seg::BgParams bp;
+    bp.mode = bg_mode;
+    seg::SegProcessor proc(cap, v ? v : nullptr, nullptr, 1280, 720, model, bp);
+    // v4l2 sink plays the encoder role (raw RGB in, device out)
+    proc.start();
+    std::printf("curvecut live: camera %s -> %s (bg: %s). Ctrl+C to stop.\n",
+                camera.c_str(), vcam.empty() ? "(no sink)" : vcam.c_str(),
+                bg_mode.c_str());
+    while (!proc.failed) std::this_thread::sleep_for(std::chrono::seconds(1));
+    if (!proc.error.empty()) std::printf("error: %s\n", proc.error.c_str());
+    return 1;
+#endif
+}
+
 // ---- entry ----------------------------------------------------------------
 static void usage() {
     std::printf(
         "curvecast v0.2.0 (C++)\n"
         "usage: curvecast [--config config.json] [--host 127.0.0.1] [--port 8080]\n"
-        "                 [--ffmpeg path] [--list-cameras] [--selftest] [--smoke]\n");
+        "                 [--ffmpeg path] [--list-cameras] [--selftest] [--smoke]\n"
+        "                 [--smoke-seg]\n"
+        "  curvecut (standalone person-focus camera):\n"
+        "    curvecast --bg blur --virtual /dev/video20 --camera /dev/video0\n"
+        "    (then pick 'CurveCast Virtual Camera' in any app)\n");
 }
 
 int main(int argc, char** argv) {
@@ -207,7 +323,12 @@ int main(int argc, char** argv) {
     std::string host = "127.0.0.1";
     int port = 8080;
     std::string ffmpeg = "ffmpeg";
-    bool list_cams = false, do_selftest = false, do_smoke = false;
+    std::string camera = "/dev/video0";
+    std::string bg_mode = "blur";
+    std::string vcam = "";
+    std::string model = "models/selfie_segmentation_landscape.onnx";
+    bool list_cams = false, do_selftest = false, do_smoke = false,
+         do_smoke_seg = false, do_standalone = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -218,15 +339,22 @@ int main(int argc, char** argv) {
         else if (a == "--host") host = next("127.0.0.1");
         else if (a == "--port") port = std::stoi(next("8080"));
         else if (a == "--ffmpeg") ffmpeg = next("ffmpeg");
+        else if (a == "--camera") camera = next("/dev/video0");
+        else if (a == "--bg") { bg_mode = next("blur"); do_standalone = true; }
+        else if (a == "--virtual") { vcam = next("/dev/video20"); do_standalone = true; }
+        else if (a == "--model") model = next("models/selfie_segmentation_landscape.onnx");
         else if (a == "--list-cameras") list_cams = true;
         else if (a == "--selftest") do_selftest = true;
         else if (a == "--smoke") do_smoke = true;
+        else if (a == "--smoke-seg") do_smoke_seg = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else { std::printf("unknown arg: %s\n", a.c_str()); usage(); return 2; }
     }
 
     if (do_selftest) return selftest();
     if (do_smoke) return smoke(ffmpeg);
+    if (do_smoke_seg) return smoke_seg(ffmpeg);
+    if (do_standalone) return run_standalone(ffmpeg, camera, bg_mode, vcam, model);
     if (list_cams) {
         std::printf("%s\n", detect::scan_all().dump(2).c_str());
         return 0;

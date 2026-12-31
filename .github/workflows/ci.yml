@@ -12,12 +12,19 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Fetch onnxruntime (runtime for the bg module, dlopen'd)
+        run: |
+          curl -sL -o ort.tgz https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-linux-x64-1.20.1.tgz
+          tar xzf ort.tgz
+          echo "ORT_DIR=$PWD/onnxruntime-linux-x64-1.20.1" >> "$GITHUB_ENV"
       - name: Build (g++, vendored deps only)
-        run: python3 scripts/build.py
+        run: ORT_INCLUDE=$ORT_DIR/include python3 scripts/build.py
       - name: Unit tests (offline builders)
         run: ./curvecast --selftest
       - name: "E2E smoke (lavfi fanout: one encode -> 2 MP4 + HLS)"
         run: ./curvecast --smoke
+      - name: "E2E smoke-seg (segmentation: lavfi camera -> ONNX -> encode)"
+        run: LD_LIBRARY_PATH=$ORT_DIR/lib ./curvecast --smoke-seg
       - name: Panel smoke (routes + honest 409)
         run: |
           ./curvecast --port 8127 & SRV=$!

@@ -38,7 +38,7 @@ What the C++ core buys you is everything around the encode:
 | Startup | ~1.5 s | instant |
 | Dependencies | pip, venv | none (vendored httplib + nlohmann/json) |
 | Hardware encode (VAAPI) | no | yes: `video.encoder = "h264_vaapi"` |
-| Background removal | yes (mediapipe) | planned v0.2.1 (native), honest error until then |
+| Background removal | yes (mediapipe) | yes (native, onnxruntime dlopen'd at runtime, model vendored) |
 
 VAAPI is the real speed lever: on any Intel/AMD iGPU the encode leaves the
 CPU almost completely free. Set `"encoder": "h264_vaapi"` under `video` in
@@ -134,18 +134,34 @@ key and server URL for every stream** (CurveCast keeps the last one saved, but
 you will paste a new one each time), and portrait streaming (1080x1920) is a
 separate setup CurveCast does not cover yet; use the normal landscape layout.
 
-## Background removal (v0.1 python companion)
+## Background removal (native, v0.2.1) and the virtual camera
 
-The native segmentation port is the next wave. Today the person-focus
-background removal (blur, studio color, gradient, your own image; mediapipe
-selfie-segmentation on CPU) lives in the `python/` reference implementation:
+CurveCast ships a 0.46 MB mediapipe selfie-segmentation model (vendored in
+`models/`, from onnx-community/mediapipe_selfie_segmentation_landscape) and
+runs it with onnxruntime, loaded at runtime with `dlopen`/`LoadLibrary` so the
+binary keeps no link-time dependency. Pick a background mode in the panel:
+blur, studio color, gradient, or your own image, and the person is composited
+over it before the single encode.
+
+Standalone mode (`curvecut`): the same engine without the panel, writing the
+processed camera to a v4l2loopback virtual camera, so Substack Live in the
+browser, Meet or OBS can pick "CurveCast Virtual Camera":
 
 ```bash
-python3 -m pip install ./python[bg]
-python3 -m curvecast            # same panel, adds the background modes
+# one-time: load the loopback module
+sudo modprobe v4l2loopback devices=1 video_nr=20 card_label="CurveCast Virtual Camera"
+
+# onnxruntime runtime (only needed once, the model ships with the repo)
+curl -sL https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-linux-x64-1.20.1.tgz | tar xz -C /opt/curvecast
+export CURVECAST_ORT_LIB=/opt/curvecast/onnxruntime-linux-x64-1.20.1/lib/libonnxruntime.so.1
+
+./curvecast --bg blur --virtual /dev/video20 --camera /dev/video0
 ```
 
-The C++ panel refuses those modes with a clear message instead of pretending.
+CI runs this exact path end to end (synthetic camera, real model, real encode)
+so a regression in the segmentation pipeline fails the build, not your live
+stream. If onnxruntime or the model are missing, the panel says so honestly
+instead of pretending.
 
 ## Honest limitations (v0.2)
 
@@ -154,8 +170,9 @@ The C++ panel refuses those modes with a clear message instead of pretending.
   roadmap item for full Wayland support.
 - One encode means one quality everywhere. Per-platform bitrates need one
   encoder per output, which is exactly the cost CurveCast exists to avoid.
-- Background removal is not native yet (see above); the panel is explicit
-  about it.
+- Background removal runs on CPU (720p30 is comfortable on a laptop). The
+  landscape model stretches its mask to portrait frames; a portrait model is
+  a one-line model swap.
 - The panel has no authentication. It binds to `127.0.0.1` by default; if you
   expose it with `--host 0.0.0.0`, do it on a trusted network.
 

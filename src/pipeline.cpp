@@ -122,7 +122,13 @@ std::vector<std::string> screen_input_args(const json& screen) {
             "-i", screen["display"].get<std::string>()};
 }
 
-std::vector<std::string> audio_input_args(const json& audio) {
+std::vector<std::string> audio_input_args(const json& audio,
+                                          const std::string& source) {
+    if (source == "lavfi") {
+        // synthetic audio for --smoke / --smoke-seg (no device needed),
+        // bounded so the smoke run self-terminates
+        return {"-f", "lavfi", "-i", "sine=frequency=440:duration=4"};
+    }
     return {"-f", "pulse", "-thread_queue_size", "512",
             "-i", audio["device"].get<std::string>()};
 }
@@ -164,13 +170,14 @@ std::vector<std::string> build_command(const std::string& scene, const json& cam
                                        const std::string& record_path,
                                        const std::string& hls_path,
                                        const std::string& bg_mode,
-                                       const std::string& ffmpeg) {
+                                       const std::string& ffmpeg,
+                                       const std::string& audio_source) {
     bool processed = bg_mode != "none";
     std::vector<std::string> args = {ffmpeg, "-hide_banner", "-loglevel",
                                      "warning", "-nostdin"};
     args = concat(args, processed ? pipe_input_args(cam) : camera_input_args(cam));
     if (scene == "screen+cam") args = concat(args, screen_input_args(screen));
-    args = concat(args, audio_input_args(audio));
+    args = concat(args, audio_input_args(audio, audio_source));
 
     args.push_back("-filter_complex");
     args.push_back(video_filter(scene, cam, screen, pip,
@@ -187,17 +194,41 @@ std::vector<std::string> build_command(const std::string& scene, const json& cam
 }
 
 std::vector<std::string> capture_command(const json& cam,
-                                         const std::string& ffmpeg) {
-    return {ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
-            "-f", "v4l2",
-            "-framerate", std::to_string(cam["fps"].get<int>()),
-            "-video_size", std::to_string(cam["width"].get<int>()) + "x" +
-                           std::to_string(cam["height"].get<int>()),
-            "-thread_queue_size", "512",
-            "-i", cam["device"].get<std::string>(),
-            "-vf", "scale=" + std::to_string(cam["width"].get<int>()) + ":" +
-                   std::to_string(cam["height"].get<int>()),
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"};
+                                         const std::string& ffmpeg,
+                                         const std::string& source) {
+    std::vector<std::string> args = {ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"};
+    if (source == "lavfi") {
+        // --smoke-seg: synthetic "camera", no device needed
+        args.push_back("-f");
+        args.push_back("lavfi");
+        args.push_back("-i");
+        // bounded source (duration is a filter option: input -t does not
+        // reliably bound lavfi sources)
+        args.push_back("testsrc2=size=" + std::to_string(cam["width"].get<int>()) + "x" +
+                       std::to_string(cam["height"].get<int>()) + ":rate=" +
+                       std::to_string(cam["fps"].get<int>()) + ":duration=4");
+    } else {
+        args.push_back("-f");
+        args.push_back("v4l2");
+        args.push_back("-framerate");
+        args.push_back(std::to_string(cam["fps"].get<int>()));
+        args.push_back("-video_size");
+        args.push_back(std::to_string(cam["width"].get<int>()) + "x" +
+                       std::to_string(cam["height"].get<int>()));
+        args.push_back("-thread_queue_size");
+        args.push_back("512");
+        args.push_back("-i");
+        args.push_back(cam["device"].get<std::string>());
+    }
+    args.push_back("-vf");
+    args.push_back("scale=" + std::to_string(cam["width"].get<int>()) + ":" +
+                   std::to_string(cam["height"].get<int>()));
+    args.push_back("-f");
+    args.push_back("rawvideo");
+    args.push_back("-pix_fmt");
+    args.push_back("rgb24");
+    args.push_back("-");
+    return args;
 }
 
 std::vector<std::string> build_smoke_command(const std::string& ffmpeg,
@@ -209,10 +240,11 @@ std::vector<std::string> build_smoke_command(const std::string& ffmpeg,
     std::vector<std::string> args = {ffmpeg, "-hide_banner", "-loglevel",
                                      "warning", "-nostdin",
                                      "-f", "lavfi",
-                                     "-i", "testsrc2=size=640x360:rate=15",
+                                     "-i", "testsrc2=size=640x360:rate=15:duration=" +
+                                         std::to_string(seconds),
                                      "-f", "lavfi",
-                                     "-i", "sine=frequency=440",
-                                     "-t", std::to_string(seconds),
+                                     "-i", "sine=frequency=440:duration=" +
+                                         std::to_string(seconds),
                                      "-filter_complex",
                                      "[0:v]scale=640:360,format=yuv420p[v]",
                                      "-map", "[v]", "-map", "1:a"};
