@@ -14,7 +14,7 @@ jobs:
         run: python3 scripts/build.py
       - name: Unit tests (offline builders)
         run: ./curvecast --selftest
-      - name: E2E smoke (lavfi fanout: one encode -> 2 MP4 + HLS)
+      - name: "E2E smoke (lavfi fanout: one encode -> 2 MP4 + HLS)"
         run: ./curvecast --smoke
       - name: Panel smoke (routes + honest 409)
         run: |
