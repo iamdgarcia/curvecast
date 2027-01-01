@@ -319,6 +319,7 @@ input[type=checkbox]{accent-color:var(--accent);width:14px;height:14px;cursor:po
 <script>
 // ── state ──────────────────────────────────────────────────────────────────
 let S = null, hls = null, muted = {desktop:false, mic:false};
+let currentPlayerUrl = null;
 let modalMode = null; // 'scene' | 'source'
 
 const PLATFORMS = [
@@ -351,20 +352,24 @@ function saveScenes() { localStorage.setItem("cc_scenes", JSON.stringify(scenes)
 
 // ── HLS player ────────────────────────────────────────────────────────────
 function setPlayer(url) {
+  if (url === currentPlayerUrl && hls) return; // already playing, don't restart
+  currentPlayerUrl = url;
   const v = $("preview");
   if (hls) { hls.destroy(); hls = null; }
   v.src = ""; v.removeAttribute("src");
   $("preview-offline").style.display = url ? "none" : "flex";
   if (!url) return;
-  $("preview-offline").style.display = "none";
-  if (v.canPlayType("application/vnd.apple.mpegurl")) { v.src = url; return; }
+  if (v.canPlayType("application/vnd.apple.mpegurl")) { v.src = url; v.play().catch(()=>{}); return; }
   if (window.Hls && Hls.isSupported()) {
     hls = new Hls({lowLatencyMode:true, liveSyncDurationCount:2,
-                   manifestLoadingTimeOut:5000, levelLoadingTimeOut:5000});
+                   manifestLoadingTimeOut:8000, levelLoadingTimeOut:8000,
+                   fragLoadingTimeOut:8000});
     hls.loadSource(url);
     hls.attachMedia(v);
+    hls.on(Hls.Events.MANIFEST_PARSED, () => v.play().catch(()=>{}));
     hls.on(Hls.Events.ERROR, (_,d) => {
-      if (d.fatal) { hls.destroy(); hls = null; setTimeout(()=>setPlayer(url), 3000); }
+      if (d.fatal) { hls.destroy(); hls = null; currentPlayerUrl = null;
+                     setTimeout(()=>setPlayer(url), 3000); }
     });
   }
 }
@@ -543,8 +548,7 @@ function paint(state) {
   else if (e.diagnostics?.length) diag.textContent = e.diagnostics[e.diagnostics.length-1];
   else diag.textContent = live ? "Encoder running" : "Ready";
 
-  // Preview: show HLS when live; always-on preview otherwise
-  setPlayer(live ? "/live/preview.m3u8" : "/live/preview.m3u8");
+  // preview managed by pollPreview(); setPlayer skips if already loaded
 
   if (live) startMeter(); else stopMeter();
 }
@@ -580,15 +584,11 @@ async function stopLive() {
 }
 
 // ── poll ──────────────────────────────────────────────────────────────────
-let previewPolled = false;
 async function pollPreview() {
-  // Retry setPlayer until the HLS manifest is actually there
+  if (currentPlayerUrl) return; // already playing
   try {
     const r = await fetch("/live/preview.m3u8", {method:"HEAD"});
-    if (r.ok && !previewPolled) {
-      previewPolled = true;
-      setPlayer("/live/preview.m3u8");
-    }
+    if (r.ok) setPlayer("/live/preview.m3u8");
   } catch(_) {}
 }
 
