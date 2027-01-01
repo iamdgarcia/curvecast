@@ -47,6 +47,11 @@ std::vector<std::string> build_command(const std::string& scene, const json& cam
 
 // Capture-only FFmpeg feeding raw RGB frames to the background remover.
 // source: "v4l2" (device) or "lavfi" (synthetic, for --smoke-seg).
+// Lightweight preview-only pipeline: camera → HLS, no encode quality targets.
+std::vector<std::string> preview_command(const json& cam, const json& audio,
+                                         const std::string& hls_path,
+                                         const std::string& ffmpeg);
+
 std::vector<std::string> capture_command(const json& cam,
                                          const std::string& ffmpeg = "ffmpeg",
                                          const std::string& source = "v4l2");

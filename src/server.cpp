@@ -36,6 +36,7 @@ const char* mime_of(const std::string& p) {
 struct AppState {
     json* cfg;
     Session* session;
+    PreviewSession* preview;
     std::string config_path;
     std::string base_dir;
     std::string static_dir;
@@ -92,13 +93,19 @@ void register_routes(httplib::Server& svr, AppState& st) {
     svr.Get(R"(/live/([^\s]+))", serve_from("live"));
     svr.Get(R"(/recordings/([^\s]+))", serve_from("recordings"));
 
+    svr.Get("/api/preview", [&](const httplib::Request&, httplib::Response& res) {
+        json_body({}, res, {{"running", st.preview->running()}});
+    });
+
     svr.Post("/api/start", [&](const httplib::Request& req, httplib::Response& res) {
         json body;
         try { body = json::parse(req.body); }
         catch (const json::exception&) { json_body(req, res, {{"error", "bad json"}}, 400); return; }
         config::apply_overrides(*st.cfg, body.value("config", json::object()));
         config::save(st.config_path, *st.cfg);
+        st.preview->stop();   // free the camera device before the encoder grabs it
         bool ok = st.session->start(*st.cfg);
+        if (!ok) st.preview->start(*st.cfg);  // restore preview if start failed
         json s;
         s["engine"] = st.session->status();
         s["config"] = config::public_view(*st.cfg);
@@ -107,6 +114,7 @@ void register_routes(httplib::Server& svr, AppState& st) {
 
     svr.Post("/api/stop", [&](const httplib::Request& req, httplib::Response& res) {
         st.session->stop();
+        st.preview->start(*st.cfg);  // restore preview after stream ends
         json s;
         s["engine"] = st.session->status();
         s["config"] = config::public_view(*st.cfg);
@@ -118,9 +126,9 @@ void register_routes(httplib::Server& svr, AppState& st) {
 
 int serve(const std::string& host, int port, const std::string& config_path,
           const std::string& base_dir, const std::string& static_dir,
-          const std::string& ffmpeg, Session& session) {
+          const std::string& ffmpeg, Session& session, PreviewSession& preview) {
     static json cfg = config::load(config_path);
-    AppState st{&cfg, &session, config_path, base_dir, static_dir};
+    AppState st{&cfg, &session, &preview, config_path, base_dir, static_dir};
     httplib::Server svr;
     register_routes(svr, st);
     svr.set_exception_handler([](const httplib::Request&, httplib::Response& res,
@@ -128,11 +136,14 @@ int serve(const std::string& host, int port, const std::string& config_path,
         res.status = 500;
         res.set_content("{\"error\":\"internal\"}", "application/json");
     });
+    // Start always-on preview before accepting connections
+    preview.start(cfg);
     std::printf("CurveCast panel: http://%s:%d\n", host.c_str(), port);
     if (!svr.listen(host, port)) {
         std::fprintf(stderr, "could not bind %s:%d\n", host.c_str(), port);
         return 1;
     }
-    session.stop(); // panel shutting down: never leave an encoder behind
+    session.stop();  // panel shutting down: never leave an encoder behind
+    preview.stop();
     return 0;
 }

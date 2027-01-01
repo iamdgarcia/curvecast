@@ -267,6 +267,34 @@ std::vector<std::string> build_smoke_command(const std::string& ffmpeg,
     return args;
 }
 
+std::vector<std::string> preview_command(const json& cam, const json& audio,
+                                         const std::string& hls_path,
+                                         const std::string& ffmpeg) {
+    // Low-latency, low-quality preview: ultrafast x264 at 1500k, HLS only.
+    std::vector<std::string> args = {ffmpeg, "-hide_banner", "-loglevel", "warning",
+        "-nostdin"};
+    auto cam_args = camera_input_args(cam);
+    args.insert(args.end(), cam_args.begin(), cam_args.end());
+    auto aud_args = audio_input_args(audio, "default");
+    args.insert(args.end(), aud_args.begin(), aud_args.end());
+    int w = cam.value("width", 1280), h = cam.value("height", 720);
+    args.insert(args.end(), {"-filter_complex",
+        "[0:v]scale=" + std::to_string(w) + ":" + std::to_string(h) +
+        ",format=yuv420p[v]",
+        "-map", "[v]", "-map", "1:a",
+        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+        "-b:v", "1500k", "-maxrate", "1500k", "-bufsize", "3000k",
+        "-g", "30", "-keyint_min", "30", "-sc_threshold", "0",
+        "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "64k", "-ar", "44100", "-ac", "2",
+        "-f", "hls",
+        "-hls_time", "1",
+        "-hls_list_size", "3",
+        "-hls_flags", "delete_segments+omit_endlist",
+        hls_path});
+    return args;
+}
+
 std::string redact(std::string line, const std::vector<std::string>& secrets) {
     for (const auto& s : secrets)
         if (!s.empty()) {

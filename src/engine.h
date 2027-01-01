@@ -12,6 +12,21 @@
 
 using json = nlohmann::json;
 
+// Lightweight always-on preview: camera → HLS only, no encode targets.
+// Automatically stopped when Session::start() is called and restarted after stop().
+class PreviewSession {
+public:
+    explicit PreviewSession(const std::string& base_dir, const std::string& ffmpeg);
+    ~PreviewSession();
+    void start(const json& cfg);  // idempotent
+    void stop();                  // idempotent
+    bool running() const;
+private:
+    std::string base_, ffmpeg_;
+    mutable std::mutex mu_;
+    Proc* proc_ = nullptr;
+};
+
 class Session {
 public:
     explicit Session(const std::string& base_dir, const std::string& ffmpeg);

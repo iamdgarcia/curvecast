@@ -1,11 +1,40 @@
 // engine.cpp
 #include "engine.h"
 #include "pipeline.h"
-#include <chrono>
 #include <filesystem>
-#include <ctime>
-
 namespace fs = std::filesystem;
+
+// ─── PreviewSession ──────────────────────────────────────────────────────────
+
+PreviewSession::PreviewSession(const std::string& base, const std::string& ffmpeg)
+    : base_(base), ffmpeg_(ffmpeg) {}
+
+PreviewSession::~PreviewSession() { stop(); }
+
+void PreviewSession::start(const json& cfg) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (proc_ && proc_->running()) return;   // already going
+    std::error_code ec;
+    fs::create_directories(base_ + "/live", ec);
+    std::string hls = base_ + "/live/preview.m3u8";
+    auto args = pipeline::preview_command(cfg["camera"], cfg["audio"], hls, ffmpeg_);
+    delete proc_;
+    proc_ = Proc::spawn(args, false);
+}
+
+void PreviewSession::stop() {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (proc_) { proc_->terminate(); delete proc_; proc_ = nullptr; }
+}
+
+bool PreviewSession::running() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return proc_ && proc_->running();
+}
+
+// ─── Session ──────────────────────────────────────────────────────────────
+#include <chrono>
+#include <ctime>
 
 Session::Session(const std::string& base_dir, const std::string& ffmpeg)
     : base_(base_dir), ffmpeg_(ffmpeg.empty() ? "ffmpeg" : ffmpeg) {}

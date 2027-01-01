@@ -10,4 +10,4 @@ using json = nlohmann::json;
 // Stream keys never leave the process: the API only exposes has_key flags.
 int serve(const std::string& host, int port, const std::string& config_path,
           const std::string& base_dir, const std::string& static_dir,
-          const std::string& ffmpeg, Session& session);
+          const std::string& ffmpeg, Session& session, PreviewSession& preview);

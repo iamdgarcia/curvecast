@@ -222,7 +222,7 @@ static int smoke_seg(const std::string& ffmpeg, const std::string& mode = "blur"
                   {"preset", "ultrafast"}, {"gop", 30}};
     json pip = {{"position", "br"}, {"width", 480}, {"margin", 24}};
     // relative record name + cwd: Windows paths break the tee spec (':' and
-    // '\' get eaten) — same lesson as the fanout smoke
+    // '\' get eaten) ï¿½ same lesson as the fanout smoke
     auto enc_args = pipeline::build_command(
         "camera", cam, cam, json{{"device", "default"}}, pip, video,
         json::array(), "seg.mp4", "", mode, ffmpeg, "lavfi");
@@ -381,6 +381,7 @@ int main(int argc, char** argv) {
     if (!fs::exists(static_dir + "/index.html"))
         static_dir = (fs::current_path() / "static").string();
     Session session(base.string(), ffmpeg);
+    PreviewSession preview(base.string(), ffmpeg);
     return serve(host, port, config_path, base.string(), static_dir, ffmpeg,
-                 session);
+                 session, preview);
 }
