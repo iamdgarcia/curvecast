@@ -13,18 +13,23 @@
 using json = nlohmann::json;
 
 // Lightweight always-on preview: camera → HLS only, no encode targets.
-// Automatically stopped when Session::start() is called and restarted after stop().
+// Also runs a 1-fps frame extractor so plugins can read frames.
 class PreviewSession {
 public:
-    explicit PreviewSession(const std::string& base_dir, const std::string& ffmpeg);
+    explicit PreviewSession(const std::string& base_dir,
+                            const std::string& runtime_dir,
+                            const std::string& ffmpeg);
     ~PreviewSession();
     void start(const json& cfg);  // idempotent
     void stop();                  // idempotent
     bool running() const;
 private:
-    std::string base_, ffmpeg_;
+    void start_extractor(const json& cfg);
+    void stop_extractor();
+    std::string base_, runtime_, ffmpeg_;
     mutable std::mutex mu_;
-    Proc* proc_ = nullptr;
+    Proc* proc_  = nullptr;   // HLS preview
+    Proc* xproc_ = nullptr;   // frame extractor
 };
 
 class Session {

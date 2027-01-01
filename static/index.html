@@ -2,177 +2,218 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CurveCast</title>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
 <style>
 /* ── reset & tokens ─────────────────────────────────────────────────────── */
 *{box-sizing:border-box;margin:0;padding:0}
 :root{
-  --bg:#1a1a1a; --panel:#242424; --card:#2c2c2c; --border:#3a3a3a;
-  --fg:#e0e0e0; --dim:#888; --accent:#3d8ef8; --ok:#3fb950; --bad:#f85149;
-  --warn:#f0a932; --live-red:#e53935;
+  --bg:#1a1a1a;--panel:#242424;--card:#2c2c2c;--border:#3a3a3a;
+  --fg:#e0e0e0;--dim:#888;--accent:#3d8ef8;--ok:#3fb950;--bad:#f85149;
+  --warn:#f0a932;--live:#e53935;--purple:#9c6aff;
   font-size:13px;
 }
 body{background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;
      height:100vh;display:flex;flex-direction:column;overflow:hidden}
 
-/* ── top bar ────────────────────────────────────────────────────────────── */
-#topbar{display:flex;align-items:center;gap:10px;padding:6px 12px;
-        background:#111;border-bottom:1px solid var(--border);flex-shrink:0}
-#topbar h1{font-size:14px;font-weight:700;letter-spacing:.5px;color:#fff}
+/* ── topbar ─────────────────────────────────────────────────────────────── */
+#topbar{display:flex;align-items:center;gap:10px;padding:5px 12px;
+        background:#111;border-bottom:1px solid var(--border);flex-shrink:0;height:36px}
+#topbar h1{font-size:14px;font-weight:700;color:#fff}
 #topbar h1 span{color:var(--accent)}
-#status-pill{padding:3px 12px;border-radius:99px;font-size:11px;font-weight:700;
+#status-pill{padding:2px 10px;border-radius:99px;font-size:11px;font-weight:700;
              background:var(--card);border:1px solid var(--border);color:var(--dim)}
-#status-pill.live{background:#3a0909;color:var(--live-red);border-color:var(--live-red)}
+#status-pill.live{background:#3a0909;color:var(--live);border-color:var(--live)}
 #status-pill.error{background:#3a1113;color:var(--bad);border-color:var(--bad)}
-#uptime-chip{font-size:11px;color:var(--dim)}
 .spacer{flex:1}
-#rec-indicator{display:none;align-items:center;gap:5px;font-size:11px;color:var(--bad)}
-#rec-indicator.on{display:flex}
-#rec-dot{width:8px;height:8px;border-radius:50%;background:var(--bad);animation:blink 1s infinite}
+#stats-bar{display:flex;gap:14px;font-size:11px;color:var(--dim)}
+#stats-bar span{font-variant-numeric:tabular-nums}
+#stats-bar .val{color:var(--fg)}
+#rec-dot{width:7px;height:7px;border-radius:50%;background:var(--bad);
+         display:none;animation:blink 1s infinite}
+#rec-dot.on{display:inline-block}
 @keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
 
-/* ── main workspace ─────────────────────────────────────────────────────── */
+/* ── workspace grid ─────────────────────────────────────────────────────── */
 #workspace{flex:1;display:grid;
-  grid-template-columns:1fr 280px;
-  grid-template-rows:1fr 180px;
+  grid-template-columns:1fr 300px;
+  grid-template-rows:1fr 160px;
   gap:1px;background:var(--border);overflow:hidden}
 
-/* ── preview pane ───────────────────────────────────────────────────────── */
-#preview-pane{background:var(--bg);display:flex;flex-direction:column;grid-row:1;grid-column:1}
-#preview-wrap{flex:1;position:relative;background:#000;overflow:hidden}
+/* ── preview ────────────────────────────────────────────────────────────── */
+#preview-pane{background:#000;position:relative;grid-row:1;grid-column:1;overflow:hidden}
 #preview{width:100%;height:100%;object-fit:contain;display:block}
 #preview-label{position:absolute;top:8px;left:8px;font-size:10px;font-weight:700;
                letter-spacing:1px;color:#fff;background:rgba(0,0,0,.55);
-               padding:2px 8px;border-radius:4px}
+               padding:2px 8px;border-radius:4px;pointer-events:none}
 #preview-offline{position:absolute;inset:0;display:flex;align-items:center;
-  justify-content:center;flex-direction:column;gap:8px;color:var(--dim);
-  font-size:12px;background:#0a0a0a}
-#preview-offline svg{opacity:.3}
+  justify-content:center;flex-direction:column;gap:8px;color:var(--dim);background:#0a0a0a}
+#preview-offline svg{opacity:.25}
 
-/* ── scenes + sources pane ──────────────────────────────────────────────── */
+/* Subtitle overlay on preview */
+#sub-overlay{position:absolute;bottom:36px;left:0;right:0;text-align:center;
+             pointer-events:none;padding:0 10%;font-size:18px;font-weight:600;
+             color:#fff;text-shadow:0 0 8px #000,0 2px 4px #000;
+             min-height:28px;transition:opacity .3s}
+
+/* Overlay alerts (tr corner of preview) */
+#overlay-alerts{position:absolute;top:8px;right:8px;display:flex;flex-direction:column;
+                gap:5px;pointer-events:none;max-width:260px}
+.ov-alert{background:rgba(0,0,0,.72);border:1px solid var(--border);border-radius:6px;
+          padding:5px 9px;font-size:11px;color:var(--fg);animation:fadein .3s}
+@keyframes fadein{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+
+/* Zoom/pan controls overlay */
+#zoom-controls{position:absolute;bottom:8px;right:8px;display:flex;flex-direction:column;
+               gap:5px;align-items:flex-end}
+.zoom-btn{background:rgba(0,0,0,.6);border:1px solid var(--border);border-radius:5px;
+          color:var(--fg);padding:4px 9px;font-size:14px;cursor:pointer;user-select:none}
+.zoom-btn:hover{background:rgba(60,60,60,.8)}
+#zoom-val{font-size:11px;color:var(--dim);background:rgba(0,0,0,.6);
+          padding:2px 6px;border-radius:4px;text-align:center}
+
+/* ── bottom-left: scenes + sources ──────────────────────────────────────── */
 #bottom-left{grid-row:2;grid-column:1;display:flex;overflow:hidden}
-
 .obs-panel{flex:1;display:flex;flex-direction:column;background:var(--panel);overflow:hidden}
 .obs-panel+.obs-panel{border-left:1px solid var(--border)}
-.panel-header{display:flex;align-items:center;gap:6px;padding:5px 10px;
-              background:var(--card);border-bottom:1px solid var(--border);flex-shrink:0}
-.panel-header h3{font-size:11px;font-weight:700;text-transform:uppercase;
-                 letter-spacing:.8px;color:var(--dim)}
-.panel-list{flex:1;overflow-y:auto;padding:4px 0}
-.panel-list::-webkit-scrollbar{width:4px}
+.panel-hdr{display:flex;align-items:center;padding:4px 10px;
+           background:var(--card);border-bottom:1px solid var(--border);flex-shrink:0}
+.panel-hdr h3{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);flex:1}
+.panel-list{flex:1;overflow-y:auto}
+.panel-list::-webkit-scrollbar{width:3px}
 .panel-list::-webkit-scrollbar-thumb{background:var(--border)}
-.panel-item{padding:7px 12px;cursor:pointer;border-left:3px solid transparent;
-            display:flex;align-items:center;gap:8px;font-size:12px;
-            transition:background .1s}
-.panel-item:hover{background:var(--card)}
-.panel-item.active{background:#1e2d42;border-left-color:var(--accent);color:#fff}
-.panel-item .item-icon{font-size:14px;opacity:.7;width:18px;text-align:center}
-.panel-item .item-eye{margin-left:auto;opacity:.4;cursor:pointer;font-size:13px}
-.panel-item .item-eye:hover{opacity:1}
-.panel-actions{display:flex;border-top:1px solid var(--border);flex-shrink:0}
-.panel-actions button{flex:1;padding:5px;background:none;border:none;color:var(--dim);
-  font-size:18px;cursor:pointer;transition:color .1s,background .1s}
-.panel-actions button:hover{background:var(--card);color:var(--fg)}
+.pitem{padding:6px 10px;cursor:pointer;border-left:3px solid transparent;
+       display:flex;align-items:center;gap:7px;font-size:12px}
+.pitem:hover{background:var(--card)}
+.pitem.active{background:#1e2d42;border-left-color:var(--accent);color:#fff}
+.pitem .ico{font-size:13px;opacity:.7;width:18px;text-align:center;flex-shrink:0}
+.panel-acts{display:flex;border-top:1px solid var(--border);flex-shrink:0}
+.panel-acts button{flex:1;padding:4px;background:none;border:none;color:var(--dim);
+  font-size:16px;cursor:pointer}
+.panel-acts button:hover{background:var(--card);color:var(--fg)}
 
-/* ── right sidebar ──────────────────────────────────────────────────────── */
-#right-sidebar{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;
-               background:var(--panel);overflow:hidden}
+/* ── right sidebar ───────────────────────────────────────────────────────── */
+#sidebar{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;
+         background:var(--panel);overflow:hidden}
 
-/* Mixer */
-#mixer-section{padding:10px;border-bottom:1px solid var(--border);flex-shrink:0}
-#mixer-section h3{font-size:11px;font-weight:700;text-transform:uppercase;
-                  letter-spacing:.8px;color:var(--dim);margin-bottom:8px}
-.mix-row{display:flex;align-items:center;gap:8px;margin-bottom:8px}
-.mix-label{width:60px;font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden}
-.mix-bar-wrap{flex:1;position:relative;height:18px;background:var(--card);
-              border-radius:3px;overflow:hidden}
-.mix-bar{height:100%;background:linear-gradient(90deg,#3fb950,#f0a932 80%,#f85149);
-         transition:width .08s;width:60%}
-.mix-db{font-size:10px;color:var(--dim);width:34px;text-align:right}
-.mix-mute{background:none;border:1px solid var(--border);border-radius:4px;
-          padding:2px 6px;font-size:11px;color:var(--dim);cursor:pointer}
+/* Sidebar tabs */
+#sidebar-tabs{display:flex;border-bottom:1px solid var(--border);flex-shrink:0}
+.stab{flex:1;padding:6px;text-align:center;font-size:11px;font-weight:600;
+      cursor:pointer;color:var(--dim);border-bottom:2px solid transparent}
+.stab.active{color:var(--fg);border-bottom-color:var(--accent)}
+.stab-pane{display:none;flex:1;overflow-y:auto;flex-direction:column}
+.stab-pane.active{display:flex}
+.stab-pane::-webkit-scrollbar{width:3px}
+.stab-pane::-webkit-scrollbar-thumb{background:var(--border)}
+
+/* Section headers inside panes */
+.sec-hdr{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;
+         color:var(--dim);padding:8px 10px 4px}
+
+/* ── Mixer ───────────────────────────────────────────────────────────────── */
+.mix-row{display:flex;align-items:center;gap:7px;padding:4px 10px}
+.mix-lbl{width:54px;font-size:11px;color:var(--dim);white-space:nowrap}
+.mix-bar-wrap{flex:1;height:14px;background:var(--card);border-radius:2px;overflow:hidden}
+.mix-bar{height:100%;background:linear-gradient(90deg,#3fb950 0%,#f0a932 80%,#f85149 100%);
+         width:0%;transition:width .07s}
+.mix-db{font-size:10px;color:var(--dim);width:38px;text-align:right;font-variant-numeric:tabular-nums}
+.mix-mute{background:none;border:1px solid var(--border);border-radius:3px;
+          padding:1px 5px;font-size:11px;color:var(--dim);cursor:pointer;flex-shrink:0}
 .mix-mute.muted{color:var(--bad);border-color:var(--bad)}
-.mix-vol{-webkit-appearance:none;appearance:none;width:100%;height:4px;
-          background:var(--border);border-radius:2px;outline:none;cursor:pointer}
-.mix-vol::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;
+.mix-vol{-webkit-appearance:none;width:100%;height:3px;background:var(--border);
+         border-radius:2px;outline:none;cursor:pointer;margin-top:2px}
+.mix-vol::-webkit-slider-thumb{-webkit-appearance:none;width:11px;height:11px;
   border-radius:50%;background:var(--accent)}
 
-/* Destinations */
-#dest-section{flex:1;overflow-y:auto;padding:10px}
-#dest-section h3{font-size:11px;font-weight:700;text-transform:uppercase;
-                 letter-spacing:.8px;color:var(--dim);margin-bottom:8px}
-.dest-card{background:var(--card);border:1px solid var(--border);border-radius:6px;
-           padding:8px 10px;margin-bottom:8px}
-.dest-top{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-.dest-logo{width:20px;height:20px;border-radius:4px;display:flex;align-items:center;
-           justify-content:center;font-size:11px;font-weight:800;color:#fff}
+/* ── Settings rows ───────────────────────────────────────────────────────── */
+.s-row{display:flex;align-items:center;gap:7px;padding:3px 10px}
+.s-row label{font-size:11px;color:var(--dim);width:66px;flex-shrink:0}
+.s-row select,.s-row input[type=number],.s-row input[type=text]{
+  flex:1;background:var(--bg);border:1px solid var(--border);border-radius:4px;
+  padding:3px 6px;font-size:11px;color:var(--fg)}
+.s-row select:focus,.s-row input:focus{outline:none;border-color:var(--accent)}
+.s-toggle{display:flex;align-items:center;gap:6px;padding:3px 10px;
+          font-size:11px;color:var(--dim);cursor:pointer}
+input[type=checkbox]{accent-color:var(--accent)}
+
+/* ── Destinations ────────────────────────────────────────────────────────── */
+.dest-card{margin:6px 8px;background:var(--card);border:1px solid var(--border);
+           border-radius:6px;overflow:hidden}
+.dest-top{display:flex;align-items:center;gap:7px;padding:7px 9px;cursor:pointer}
+.dest-logo{width:20px;height:20px;border-radius:3px;display:flex;align-items:center;
+           justify-content:center;font-size:10px;font-weight:800;color:#fff;flex-shrink:0}
 .dest-name{font-weight:600;font-size:12px;flex:1}
 .dest-badge{font-size:10px;color:var(--dim)}
-.dest-enabled{margin-left:auto}
-.dest-fields{display:flex;flex-direction:column;gap:4px}
-.dest-fields label{font-size:10px;color:var(--dim)}
-.dest-fields input{width:100%;background:var(--bg);border:1px solid var(--border);
-  border-radius:4px;padding:4px 7px;font-size:11px;color:var(--fg)}
-.dest-fields input:focus{outline:none;border-color:var(--accent)}
-
-/* Settings accordion */
-#settings-section{border-top:1px solid var(--border);padding:10px;flex-shrink:0}
-.settings-row{display:flex;align-items:center;gap:8px;margin-bottom:7px}
-.settings-row label{font-size:11px;color:var(--dim);width:72px;flex-shrink:0}
-.settings-row select,.settings-row input[type=number],.settings-row input[type=text]{
-  flex:1;background:var(--bg);border:1px solid var(--border);border-radius:4px;
-  padding:3px 7px;font-size:11px;color:var(--fg)}
-.settings-row select:focus,.settings-row input:focus{outline:none;border-color:var(--accent)}
-.settings-toggle{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dim);
-                 margin-bottom:7px;cursor:pointer}
-
-/* Controls bar */
-#controls{display:flex;align-items:center;gap:8px;padding:8px 10px;
-          border-top:1px solid var(--border);flex-shrink:0;background:var(--card)}
-#btn-go{flex:1;padding:9px;border:none;border-radius:6px;font-size:13px;font-weight:700;
-        cursor:pointer;background:var(--accent);color:#fff;transition:opacity .15s}
-#btn-go:disabled{opacity:.45;cursor:default}
-#btn-stop{flex:1;padding:9px;border:1px solid var(--bad);border-radius:6px;
-          font-size:13px;font-weight:700;cursor:pointer;background:none;
-          color:var(--bad);transition:opacity .15s}
-#btn-stop:disabled{opacity:.35;cursor:default}
-#btn-go.live{background:var(--live-red)}
-
-/* Diag */
-#diag-bar{padding:4px 10px;font:10px/1.5 ui-monospace,monospace;
-          color:var(--dim);background:#111;flex-shrink:0;
-          white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
-/* Toggles */
-input[type=checkbox]{accent-color:var(--accent);width:14px;height:14px;cursor:pointer}
-
-/* Platform colors */
+.dest-body{display:none;padding:0 9px 8px;flex-direction:column;gap:4px}
+.dest-body.open{display:flex}
+.dest-body label{font-size:10px;color:var(--dim)}
+.dest-body input{background:var(--bg);border:1px solid var(--border);border-radius:4px;
+  padding:3px 6px;font-size:11px;color:var(--fg);width:100%}
 .logo-twitch{background:#9147ff}
 .logo-youtube{background:#f00}
 .logo-kick{background:#53fc18;color:#000!important}
 .logo-substack{background:#ff6719}
 .logo-custom{background:#555}
 
-/* Scrollbar */
-#dest-section::-webkit-scrollbar{width:4px}
-#dest-section::-webkit-scrollbar-thumb{background:var(--border)}
+/* ── Plugins panel ───────────────────────────────────────────────────────── */
+.plugin-card{margin:6px 8px;background:var(--card);border:1px solid var(--border);
+             border-radius:6px;padding:8px 10px}
+.plugin-top{display:flex;align-items:center;gap:8px}
+.plugin-name{font-weight:600;font-size:12px;flex:1}
+.plugin-badge{font-size:10px;padding:1px 6px;border-radius:99px;
+              background:var(--bg);border:1px solid var(--border);color:var(--dim)}
+.plugin-badge.running{color:var(--ok);border-color:var(--ok)}
+.plugin-badge.unavail{color:var(--bad);border-color:var(--bad)}
+.plugin-desc{font-size:11px;color:var(--dim);margin-top:4px;line-height:1.4}
+.toggle-sw{position:relative;display:inline-block;width:32px;height:18px;flex-shrink:0}
+.toggle-sw input{opacity:0;width:0;height:0}
+.toggle-sw .slider{position:absolute;inset:0;background:var(--border);border-radius:9px;
+                   cursor:pointer;transition:.2s}
+.toggle-sw input:checked+.slider{background:var(--accent)}
+.toggle-sw .slider::before{content:"";position:absolute;width:14px;height:14px;
+  left:2px;top:2px;background:#fff;border-radius:50%;transition:.2s}
+.toggle-sw input:checked+.slider::before{transform:translateX(14px)}
 
-/* Scene/source add modal */
+/* LLM insights log */
+#insights-log{flex:1;overflow-y:auto;padding:6px 10px;display:flex;flex-direction:column;gap:4px}
+#insights-log::-webkit-scrollbar{width:3px}
+#insights-log::-webkit-scrollbar-thumb{background:var(--border)}
+.insight-item{background:var(--card);border-radius:5px;padding:5px 8px;font-size:11px;line-height:1.4}
+.insight-item .insight-type{font-size:9px;text-transform:uppercase;letter-spacing:.5px;color:var(--dim)}
+.insight-item.subtitle .insight-type{color:var(--accent)}
+.insight-item.frame_desc .insight-type{color:var(--purple)}
+.insight-item.alert-info .insight-type{color:var(--ok)}
+.insight-item.alert-warn .insight-type{color:var(--warn)}
+.insight-item.alert-error .insight-type{color:var(--bad)}
+
+/* ── Controls bar ────────────────────────────────────────────────────────── */
+#controls{display:flex;align-items:center;gap:7px;padding:7px 10px;
+          border-top:1px solid var(--border);flex-shrink:0;background:var(--card)}
+#btn-go{flex:1;padding:8px;border:none;border-radius:6px;font-size:13px;font-weight:700;
+        cursor:pointer;background:var(--accent);color:#fff}
+#btn-go:disabled{opacity:.45;cursor:default}
+#btn-go.live{background:var(--live)}
+#btn-stop{flex:1;padding:8px;border:1px solid var(--bad);border-radius:6px;
+          font-size:13px;font-weight:700;cursor:pointer;background:none;color:var(--bad)}
+#btn-stop:disabled{opacity:.35;cursor:default}
+#diag{font-size:10px;color:var(--dim);padding:2px 10px;background:#111;
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
+
+/* ── Modal ───────────────────────────────────────────────────────────────── */
 #modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);
                z-index:100;align-items:center;justify-content:center}
 #modal-overlay.open{display:flex}
 #modal{background:var(--panel);border:1px solid var(--border);border-radius:8px;
-       padding:20px;min-width:300px}
-#modal h4{font-size:13px;margin-bottom:14px}
-#modal input{width:100%;background:var(--bg);border:1px solid var(--border);
-  border-radius:5px;padding:6px 9px;font-size:12px;color:var(--fg);margin-bottom:10px}
-#modal input:focus{outline:none;border-color:var(--accent)}
-#modal-btns{display:flex;gap:8px;justify-content:flex-end}
-#modal-btns button{padding:6px 14px;border-radius:5px;border:1px solid var(--border);
+       padding:18px;min-width:280px}
+#modal h4{font-size:13px;margin-bottom:12px}
+#modal input,#modal select{width:100%;background:var(--bg);border:1px solid var(--border);
+  border-radius:4px;padding:5px 8px;font-size:12px;color:var(--fg);margin-bottom:8px}
+#modal input:focus,#modal select:focus{outline:none;border-color:var(--accent)}
+.modal-btns{display:flex;gap:7px;justify-content:flex-end}
+.modal-btns button{padding:5px 13px;border-radius:4px;border:1px solid var(--border);
   cursor:pointer;font-size:12px;background:var(--card);color:var(--fg)}
-#modal-btns button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.modal-btns button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 </style>
 </head>
 <body>
@@ -181,135 +222,163 @@ input[type=checkbox]{accent-color:var(--accent);width:14px;height:14px;cursor:po
 <div id="topbar">
   <h1>Curve<span>Cast</span></h1>
   <div id="status-pill">OFFLINE</div>
-  <div id="uptime-chip"></div>
+  <span id="rec-dot"></span>
   <div class="spacer"></div>
-  <div id="rec-indicator"><span id="rec-dot"></span> REC</div>
+  <div id="stats-bar">
+    <span>FPS <span class="val" id="stat-fps">—</span></span>
+    <span>Bitrate <span class="val" id="stat-br">—</span></span>
+    <span>Dropped <span class="val" id="stat-drop">—</span></span>
+    <span>Zoom <span class="val" id="stat-zoom">1.0×</span></span>
+  </div>
 </div>
 
-<!-- MAIN WORKSPACE -->
 <div id="workspace">
 
   <!-- PREVIEW -->
   <div id="preview-pane">
-    <div id="preview-wrap">
-      <video id="preview" muted autoplay playsinline></video>
-      <div id="preview-label">PREVIEW</div>
-      <div id="preview-offline">
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
-          <rect x="2" y="7" width="20" height="13" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>
-        </svg>
-        <span>Starting camera preview…</span>
-      </div>
+    <video id="preview" muted autoplay playsinline></video>
+    <div id="preview-label">PREVIEW</div>
+    <div id="preview-offline">
+      <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+        <rect x="2" y="7" width="20" height="13" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>
+      </svg>
+      <span>Starting preview…</span>
+    </div>
+    <div id="sub-overlay"></div>
+    <div id="overlay-alerts"></div>
+    <div id="zoom-controls">
+      <button class="zoom-btn" onclick="zoomStep(0.25)">＋</button>
+      <div id="zoom-val">1.0×</div>
+      <button class="zoom-btn" onclick="zoomStep(-0.25)">－</button>
+      <button class="zoom-btn" style="font-size:11px" onclick="resetZoom()">⌂</button>
     </div>
   </div>
 
   <!-- SCENES + SOURCES -->
   <div id="bottom-left">
-    <div class="obs-panel" id="scenes-panel">
-      <div class="panel-header">
-        <h3>Scenes</h3>
-      </div>
+    <div class="obs-panel">
+      <div class="panel-hdr"><h3>Scenes</h3></div>
       <div class="panel-list" id="scenes-list"></div>
-      <div class="panel-actions">
-        <button title="Add scene" onclick="addScene()">＋</button>
-        <button title="Remove scene" onclick="removeScene()">－</button>
+      <div class="panel-acts">
+        <button onclick="addScene()" title="Add">＋</button>
+        <button onclick="removeScene()" title="Remove">－</button>
       </div>
     </div>
-    <div class="obs-panel" id="sources-panel">
-      <div class="panel-header">
-        <h3>Sources</h3>
-      </div>
+    <div class="obs-panel">
+      <div class="panel-hdr"><h3>Sources</h3></div>
       <div class="panel-list" id="sources-list"></div>
-      <div class="panel-actions">
-        <button title="Add source" onclick="addSource()">＋</button>
-        <button title="Remove source" onclick="removeSource()">－</button>
+      <div class="panel-acts">
+        <button onclick="addSource()" title="Add">＋</button>
+        <button onclick="removeSource()" title="Remove">－</button>
       </div>
     </div>
   </div>
 
   <!-- RIGHT SIDEBAR -->
-  <div id="right-sidebar">
+  <div id="sidebar">
+    <div id="sidebar-tabs">
+      <div class="stab active" onclick="switchTab('mix')">Mixer</div>
+      <div class="stab" onclick="switchTab('out')">Output</div>
+      <div class="stab" onclick="switchTab('plug')">Plugins</div>
+      <div class="stab" onclick="switchTab('ai')">AI Log</div>
+    </div>
 
-    <!-- Audio mixer -->
-    <div id="mixer-section">
-      <h3>Audio Mixer</h3>
+    <!-- MIXER TAB -->
+    <div class="stab-pane active" id="tab-mix">
+      <div class="sec-hdr">Audio Mixer</div>
       <div class="mix-row">
-        <span class="mix-label">Desktop</span>
-        <div class="mix-bar-wrap"><div class="mix-bar" id="bar-desktop" style="width:0%"></div></div>
+        <span class="mix-lbl">Desktop</span>
+        <div class="mix-bar-wrap"><div class="mix-bar" id="bar-desktop"></div></div>
         <span class="mix-db" id="db-desktop">–∞</span>
         <button class="mix-mute" id="mute-desktop" onclick="toggleMute('desktop')">🔊</button>
       </div>
+      <div class="mix-row"><div style="flex:1"><input type="range" class="mix-vol" id="vol-desktop" min="0" max="200" value="100" oninput="setVol('desktop',this.value)"></div></div>
       <div class="mix-row">
-        <span class="mix-label" id="mic-label">Mic</span>
-        <div class="mix-bar-wrap"><div class="mix-bar" id="bar-mic" style="width:0%"></div></div>
+        <span class="mix-lbl">Mic</span>
+        <div class="mix-bar-wrap"><div class="mix-bar" id="bar-mic"></div></div>
         <span class="mix-db" id="db-mic">–∞</span>
         <button class="mix-mute" id="mute-mic" onclick="toggleMute('mic')">🔊</button>
       </div>
+      <div class="mix-row"><div style="flex:1"><input type="range" class="mix-vol" id="vol-mic" min="0" max="200" value="100" oninput="setVol('mic',this.value)"></div></div>
+
+      <div class="sec-hdr" style="margin-top:8px">Camera</div>
+      <div class="s-row"><label>Device</label><select id="camdev"></select></div>
+      <div class="s-row"><label>Resolution</label><select id="camsize"></select></div>
+      <div class="s-row"><label>FPS</label><select id="camfps"><option>30</option><option>60</option><option>24</option></select></div>
+      <div class="s-row"><label>Audio in</label><select id="camaud"></select></div>
+
+      <div class="sec-hdr" style="margin-top:8px">Text Overlay</div>
+      <div class="s-row"><label>Text</label><input type="text" id="ov-text" placeholder="Your text here…" oninput="patchOverlay()"></div>
+      <div class="s-row"><label>Position</label>
+        <select id="ov-pos" onchange="patchOverlay()">
+          <option value="bl">Bottom Left</option><option value="br">Bottom Right</option>
+          <option value="tl">Top Left</option><option value="tr">Top Right</option>
+        </select>
+      </div>
+      <div class="s-row"><label>Size</label><input type="number" id="ov-size" value="48" min="16" max="120" oninput="patchOverlay()"></div>
+
+      <div class="sec-hdr" style="margin-top:8px">Background</div>
+      <div class="s-row"><label>Mode</label>
+        <select id="bgmode" onchange="onBgChange()">
+          <option value="none">None</option>
+          <option value="blur">Blur</option>
+          <option value="color">Solid Color</option>
+          <option value="image">Image</option>
+          <option value="key">Chroma Key</option>
+        </select>
+      </div>
+      <div class="s-row" id="bgcolor-row"><label>Color</label><input type="color" id="bgcolor" value="#1a2233" onchange="patchBg()"></div>
+      <div class="s-row" id="bgimage-row"><label>Path</label><input type="text" id="bgimage" placeholder="/path/to/image.jpg" onchange="patchBg()"></div>
     </div>
 
-    <!-- Destinations -->
-    <div id="dest-section">
-      <h3>Destinations</h3>
+    <!-- OUTPUT TAB -->
+    <div class="stab-pane" id="tab-out">
+      <div class="sec-hdr">Destinations</div>
       <div id="dests"></div>
+      <div class="sec-hdr" style="margin-top:4px">Encode</div>
+      <div class="s-row"><label>Bitrate</label><input type="number" id="bitrate" value="4500" min="500" max="20000"><span style="font-size:10px;color:var(--dim);margin-left:3px">kbps</span></div>
+      <div class="s-row"><label>Encoder</label><select id="preset"><option value="veryfast">veryfast</option><option value="faster">faster</option><option value="medium">medium</option><option value="ultrafast">ultrafast</option></select></div>
+      <label class="s-toggle"><input type="checkbox" id="record" checked> Local recording (MP4)</label>
     </div>
 
-    <!-- Settings -->
-    <div id="settings-section">
-      <div class="settings-row">
-        <label>Camera</label>
-        <select id="camdev"></select>
+    <!-- PLUGINS TAB -->
+    <div class="stab-pane" id="tab-plug">
+      <div class="sec-hdr">AI Plugins</div>
+      <div id="plugin-list"></div>
+      <div style="padding:8px 10px;font-size:11px;color:var(--dim);line-height:1.5">
+        Plugins run as local processes. They share frames via <code>/tmp/cc/frame.jpg</code>
+        and emit events via the SSE bus. No cloud calls unless you configure one.
       </div>
-      <div class="settings-row">
-        <label>Resolution</label>
-        <select id="camsize"></select>
-      </div>
-      <div class="settings-row">
-        <label>FPS</label>
-        <select id="camfps"><option>30</option><option>60</option><option>24</option></select>
-      </div>
-      <div class="settings-row">
-        <label>Audio</label>
-        <select id="camaud"></select>
-      </div>
-      <div class="settings-row">
-        <label>Bitrate</label>
-        <input type="number" id="bitrate" value="4500" min="500" max="20000" style="width:70px">
-        <span style="font-size:11px;color:var(--dim)">kbps</span>
-      </div>
-      <div class="settings-row">
-        <label>Encoder</label>
-        <select id="preset"><option value="veryfast">veryfast</option><option value="faster">faster</option><option value="medium">medium</option><option value="ultrafast">ultrafast</option></select>
-      </div>
-      <label class="settings-toggle">
-        <input type="checkbox" id="record" checked> Local recording (MP4)
-      </label>
-      <label class="settings-toggle">
-        <input type="checkbox" id="record-audio"> Include desktop audio
-      </label>
     </div>
 
-    <!-- Controls -->
+    <!-- AI LOG TAB -->
+    <div class="stab-pane" id="tab-ai">
+      <div class="sec-hdr">AI Insights</div>
+      <div id="insights-log"></div>
+    </div>
+
+    <!-- CONTROLS (always visible) -->
     <div id="controls">
-      <button id="btn-go" disabled onclick="goLive()">● GO LIVE</button>
-      <button id="btn-stop" disabled onclick="stopLive()">■ STOP</button>
+      <button id="btn-go" onclick="goLive()" disabled>● GO LIVE</button>
+      <button id="btn-stop" onclick="stopLive()" disabled>■ STOP</button>
     </div>
-    <div id="diag-bar">Initialising…</div>
+    <div id="diag">Initialising…</div>
   </div>
 
-</div><!-- /workspace -->
+</div>
 
-<!-- Add scene/source modal -->
+<!-- MODAL -->
 <div id="modal-overlay">
   <div id="modal">
     <h4 id="modal-title">Add Scene</h4>
-    <input id="modal-input" placeholder="Name…" autofocus>
-    <select id="modal-type" style="display:none;width:100%;background:var(--bg);border:1px solid var(--border);border-radius:5px;padding:6px 9px;font-size:12px;color:var(--fg);margin-bottom:10px">
+    <input id="modal-input" placeholder="Name…">
+    <select id="modal-type" style="display:none">
       <option value="camera">📷 Camera / Webcam</option>
       <option value="screen">🖥 Screen Capture</option>
       <option value="image">🖼 Image</option>
       <option value="media">🎬 Media File</option>
     </select>
-    <div id="modal-btns">
+    <div class="modal-btns">
       <button onclick="closeModal()">Cancel</button>
       <button class="primary" onclick="confirmModal()">Add</button>
     </div>
@@ -318,9 +387,12 @@ input[type=checkbox]{accent-color:var(--accent);width:14px;height:14px;cursor:po
 
 <script>
 // ── state ──────────────────────────────────────────────────────────────────
-let S = null, hls = null, muted = {desktop:false, mic:false};
-let currentPlayerUrl = null;
-let modalMode = null; // 'scene' | 'source'
+let S = null, hls = null, currentPlayerUrl = null;
+let muted = {desktop:false, mic:false};
+let vol   = {desktop:100, mic:100};
+let liveZoom = 1.0, livePanX = 0.0, livePanY = 0.0;
+let modalMode = null;
+let meterTimer = null;
 
 const PLATFORMS = [
   {id:"twitch",  label:"Twitch",  abbr:"Tw", cls:"logo-twitch"},
@@ -330,311 +402,422 @@ const PLATFORMS = [
   {id:"custom",  label:"Custom",  abbr:"Cu", cls:"logo-custom"},
 ];
 
-// Built-in scene templates
 const DEFAULT_SCENES = [
-  {id:"camera",      label:"Camera Only",    icon:"📷", sources:[{type:"camera",label:"Webcam"}]},
-  {id:"screen+cam",  label:"Screen + Cam",   icon:"🖥", sources:[{type:"screen",label:"Screen"},{type:"camera",label:"Webcam (PiP)"}]},
+  {id:"camera",     label:"Camera Only",  icon:"📷", sources:[{type:"camera",label:"Webcam"}]},
+  {id:"screen+cam", label:"Screen + Cam", icon:"🖥",  sources:[{type:"screen",label:"Screen"},{type:"camera",label:"Webcam (PiP)"}]},
 ];
-
-let scenes = JSON.parse(localStorage.getItem("cc_scenes") || "null") || DEFAULT_SCENES;
+let scenes = JSON.parse(localStorage.getItem("cc_scenes")||"null") || DEFAULT_SCENES;
 let activeScene = scenes[0]?.id || "camera";
 let activeSource = null;
 
-// ── helpers ────────────────────────────────────────────────────────────────
-const $ = id => document.getElementById(id);
-async function api(path, body) {
-  const r = await fetch(path, body
-    ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)}
-    : undefined);
+// ── utils ──────────────────────────────────────────────────────────────────
+const $  = id => document.getElementById(id);
+const api = async (path, body) => {
+  const opts = body
+    ? {method: body._method||"POST",
+       headers:{"Content-Type":"application/json"},
+       body: JSON.stringify(body._method ? (() => { const b={...body}; delete b._method; return b; })() : body)}
+    : undefined;
+  const r = await fetch(path, opts);
   return r.json();
-}
-function saveScenes() { localStorage.setItem("cc_scenes", JSON.stringify(scenes)); }
+};
+const patch = async (data) => {
+  const r = await fetch("/api/config", {method:"PATCH",
+    headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)});
+  return r.json();
+};
+const saveScenes = () => localStorage.setItem("cc_scenes", JSON.stringify(scenes));
 
-// ── HLS player ────────────────────────────────────────────────────────────
+// ── tabs ───────────────────────────────────────────────────────────────────
+function switchTab(id) {
+  document.querySelectorAll(".stab,.stab-pane").forEach(el=>el.classList.remove("active"));
+  const idx = ["mix","out","plug","ai"].indexOf(id);
+  document.querySelectorAll(".stab")[idx].classList.add("active");
+  $("tab-"+id).classList.add("active");
+}
+
+// ── HLS player ─────────────────────────────────────────────────────────────
 function setPlayer(url) {
-  if (url === currentPlayerUrl && hls) return; // already playing, don't restart
+  if (url === currentPlayerUrl && hls) return;
   currentPlayerUrl = url;
   const v = $("preview");
   if (hls) { hls.destroy(); hls = null; }
-  v.src = ""; v.removeAttribute("src");
+  v.src=""; v.removeAttribute("src");
   $("preview-offline").style.display = url ? "none" : "flex";
   if (!url) return;
-  if (v.canPlayType("application/vnd.apple.mpegurl")) { v.src = url; v.play().catch(()=>{}); return; }
+  if (v.canPlayType("application/vnd.apple.mpegurl")) { v.src=url; v.play().catch(()=>{}); return; }
   if (window.Hls && Hls.isSupported()) {
     hls = new Hls({lowLatencyMode:true, liveSyncDurationCount:2,
                    manifestLoadingTimeOut:8000, levelLoadingTimeOut:8000,
                    fragLoadingTimeOut:8000});
-    hls.loadSource(url);
-    hls.attachMedia(v);
+    hls.loadSource(url); hls.attachMedia(v);
     hls.on(Hls.Events.MANIFEST_PARSED, () => v.play().catch(()=>{}));
     hls.on(Hls.Events.ERROR, (_,d) => {
-      if (d.fatal) { hls.destroy(); hls = null; currentPlayerUrl = null;
-                     setTimeout(()=>setPlayer(url), 3000); }
+      if (d.fatal) { hls.destroy(); hls=null; currentPlayerUrl=null;
+                     setTimeout(()=>setPlayer(url),3000); }
     });
   }
 }
+async function pollPreview() {
+  if (currentPlayerUrl) return;
+  try { const r=await fetch("/live/preview.m3u8",{method:"HEAD"}); if(r.ok) setPlayer("/live/preview.m3u8"); }
+  catch(_) {}
+}
 
-// ── scenes ────────────────────────────────────────────────────────────────
+// ── scenes & sources ────────────────────────────────────────────────────────
 function renderScenes() {
-  const el = $("scenes-list"); el.innerHTML = "";
+  const el=$("scenes-list"); el.innerHTML="";
   for (const sc of scenes) {
-    const d = document.createElement("div");
-    d.className = "panel-item" + (sc.id === activeScene ? " active" : "");
-    d.innerHTML = `<span class="item-icon">${sc.icon||"🎬"}</span>${sc.label}`;
-    d.onclick = () => { activeScene = sc.id; renderScenes(); renderSources(); };
+    const d=document.createElement("div");
+    d.className="pitem"+(sc.id===activeScene?" active":"");
+    d.innerHTML=`<span class="ico">${sc.icon||"🎬"}</span>${sc.label}`;
+    d.onclick=()=>{activeScene=sc.id; renderScenes(); renderSources();};
     el.appendChild(d);
   }
 }
+function renderSources() {
+  const sc=scenes.find(s=>s.id===activeScene);
+  const el=$("sources-list"); el.innerHTML="";
+  if (!sc) return;
+  const icons={camera:"📷",screen:"🖥",image:"🖼",media:"🎬"};
+  sc.sources.forEach((src,i)=>{
+    const d=document.createElement("div");
+    d.className="pitem"+(activeSource===i?" active":"");
+    d.innerHTML=`<span class="ico">${icons[src.type]||"📌"}</span>${src.label}`;
+    d.onclick=()=>{activeSource=i; renderSources();};
+    el.appendChild(d);
+  });
+}
+function currentScene() { return scenes.find(s=>s.id===activeScene); }
 function addScene() { openModal("scene"); }
 function removeScene() {
-  if (scenes.length <= 1) return;
-  scenes = scenes.filter(s => s.id !== activeScene);
-  activeScene = scenes[0].id;
+  if (scenes.length<=1) return;
+  scenes=scenes.filter(s=>s.id!==activeScene);
+  activeScene=scenes[0].id;
   saveScenes(); renderScenes(); renderSources();
-}
-
-// ── sources ───────────────────────────────────────────────────────────────
-function currentScene() { return scenes.find(s => s.id === activeScene); }
-function renderSources() {
-  const sc = currentScene();
-  const el = $("sources-list"); el.innerHTML = "";
-  if (!sc) return;
-  for (let i = 0; i < sc.sources.length; i++) {
-    const src = sc.sources[i];
-    const d = document.createElement("div");
-    d.className = "panel-item" + (activeSource === i ? " active" : "");
-    const iconMap = {camera:"📷",screen:"🖥",image:"🖼",media:"🎬"};
-    d.innerHTML = `<span class="item-icon">${iconMap[src.type]||"📌"}</span>
-      ${src.label}
-      <span class="item-eye" title="Toggle visibility">👁</span>`;
-    d.onclick = (e) => { if (!e.target.classList.contains("item-eye")) { activeSource=i; renderSources(); } };
-    el.appendChild(d);
-  }
 }
 function addSource() { openModal("source"); }
 function removeSource() {
-  const sc = currentScene();
-  if (!sc || activeSource === null) return;
-  sc.sources.splice(activeSource, 1);
-  activeSource = null;
+  const sc=currentScene(); if (!sc||activeSource===null) return;
+  sc.sources.splice(activeSource,1); activeSource=null;
   saveScenes(); renderSources();
 }
 
-// ── modal ─────────────────────────────────────────────────────────────────
+// ── modal ──────────────────────────────────────────────────────────────────
 function openModal(mode) {
-  modalMode = mode;
-  $("modal-title").textContent = mode === "scene" ? "Add Scene" : "Add Source";
-  $("modal-input").value = "";
-  $("modal-type").style.display = mode === "source" ? "block" : "none";
+  modalMode=mode;
+  $("modal-title").textContent=mode==="scene"?"Add Scene":"Add Source";
+  $("modal-input").value="";
+  $("modal-type").style.display=mode==="source"?"block":"none";
   $("modal-overlay").classList.add("open");
-  setTimeout(() => $("modal-input").focus(), 50);
+  setTimeout(()=>$("modal-input").focus(),50);
 }
 function closeModal() { $("modal-overlay").classList.remove("open"); }
 function confirmModal() {
-  const name = $("modal-input").value.trim();
-  if (!name) return;
-  if (modalMode === "scene") {
-    const id = "scene_" + Date.now();
+  const name=$("modal-input").value.trim(); if(!name) return;
+  if (modalMode==="scene") {
+    const id="scene_"+Date.now();
     scenes.push({id, label:name, icon:"🎬", sources:[]});
-    activeScene = id;
-    saveScenes(); renderScenes(); renderSources();
+    activeScene=id; saveScenes(); renderScenes(); renderSources();
   } else {
-    const sc = currentScene();
-    if (sc) {
-      const type = $("modal-type").value;
-      sc.sources.push({type, label:name});
-      saveScenes(); renderSources();
-    }
+    const sc=currentScene();
+    if (sc) { sc.sources.push({type:$("modal-type").value,label:name}); saveScenes(); renderSources(); }
   }
   closeModal();
 }
-$("modal-input").addEventListener("keydown", e => { if (e.key === "Enter") confirmModal(); if (e.key === "Escape") closeModal(); });
+$("modal-input").addEventListener("keydown",e=>{if(e.key==="Enter")confirmModal();if(e.key==="Escape")closeModal();});
 
-// ── destinations ──────────────────────────────────────────────────────────
+// ── destinations ───────────────────────────────────────────────────────────
 function renderDests(cfg) {
-  const el = $("dests"); el.innerHTML = "";
+  const el=$("dests"); el.innerHTML="";
   for (const p of PLATFORMS) {
-    const o = cfg.outputs[p.id] || {};
-    const div = document.createElement("div"); div.className = "dest-card";
-    div.innerHTML = `
-      <div class="dest-top">
+    const o=cfg.outputs[p.id]||{};
+    const d=document.createElement("div"); d.className="dest-card";
+    d.innerHTML=`
+      <div class="dest-top" onclick="this.nextElementSibling.classList.toggle('open')">
         <div class="dest-logo ${p.cls}">${p.abbr}</div>
         <span class="dest-name">${p.label}</span>
-        <span class="dest-badge">${o.has_key ? "key saved" : "no key"}</span>
-        <input class="dest-enabled" type="checkbox" id="en_${p.id}" ${o.enabled?"checked":""} title="Enable">
+        <span class="dest-badge">${o.has_key?"key ✓":"no key"}</span>
+        <input type="checkbox" id="en_${p.id}" ${o.enabled?"checked":""} onclick="e=>e.stopPropagation()">
       </div>
-      <div class="dest-fields">
+      <div class="dest-body">
         <label>RTMP URL</label>
         <input id="url_${p.id}" value="${(o.url||"").replace(/"/g,"&quot;")}" placeholder="rtmp://…">
-        <label>Stream key ${o.has_key?"(leave empty to keep)":""}</label>
+        <label>Stream key ${o.has_key?"(leave blank to keep)":""}</label>
         <input id="key_${p.id}" type="password" placeholder="${o.has_key?"••••••••":"paste key…"}">
       </div>`;
-    el.appendChild(div);
+    el.appendChild(d);
   }
 }
 
-// ── cameras ───────────────────────────────────────────────────────────────
+// ── cameras ────────────────────────────────────────────────────────────────
 function renderCameras(scan, cfg) {
-  const sel = $("camdev"); sel.innerHTML = "";
-  const cams = scan.cameras?.length ? scan.cameras : [{device:cfg.camera.device, formats:[]}];
+  const sel=$("camdev"); sel.innerHTML="";
+  const cams=scan.cameras?.length?scan.cameras:[{device:cfg.camera.device,formats:[]}];
   for (const c of cams) {
-    const o = document.createElement("option");
-    o.value = c.device;
-    o.textContent = c.device + (c.formats?.length ? `  [${c.formats[0]}]` : "");
+    const o=document.createElement("option");
+    o.value=c.device; o.textContent=c.device+(c.formats?.length?` [${c.formats[0]}]`:"");
     sel.appendChild(o);
   }
-  sel.value = cfg.camera.device;
-
-  const sz = $("camsize"); sz.innerHTML = "";
-  const fmts = (cams.find(c=>c.device===sel.value)||{}).formats||[];
-  const list = fmts.length ? fmts : [`${cfg.camera.width}x${cfg.camera.height}`];
-  for (const f of list) { const o=document.createElement("option"); o.value=f; o.textContent=f; sz.appendChild(o); }
-  sz.value = `${cfg.camera.width}x${cfg.camera.height}`;
-
-  const aud = $("camaud"); aud.innerHTML = "";
-  for (const d of (scan.audio||[])) {
-    const o = document.createElement("option");
-    o.value = d.device;
-    o.textContent = d.device + (d.monitor ? " (desktop)" : "");
+  sel.value=cfg.camera.device;
+  const sz=$("camsize"); sz.innerHTML="";
+  const fmts=(cams.find(c=>c.device===sel.value)||{}).formats||[];
+  const list=fmts.length?fmts:[`${cfg.camera.width}x${cfg.camera.height}`];
+  for (const f of list){const o=document.createElement("option");o.value=f;o.textContent=f;sz.appendChild(o);}
+  sz.value=`${cfg.camera.width}x${cfg.camera.height}`;
+  const aud=$("camaud"); aud.innerHTML="";
+  for (const d of (scan.audio||[])){
+    const o=document.createElement("option");
+    o.value=d.device; o.textContent=d.device+(d.monitor?" (desktop)":"");
     aud.appendChild(o);
   }
-  aud.value = cfg.audio.device;
+  aud.value=cfg.audio?.device||"default";
 }
 
-// ── audio fake-meter (visual only — real levels need a separate pipeline) ──
-let meterTimer = null;
-function startMeter() {
-  if (meterTimer) return;
-  meterTimer = setInterval(() => {
-    // shortcut: simulate VU via random walk; real peak metering needs ffmpeg -filter:a astats
-    for (const id of ["desktop","mic"]) {
-      if (muted[id]) { setMeter(id, 0); continue; }
-      const bar = document.getElementById("bar-" + id);
-      const prev = parseFloat(bar.style.width) || 30;
-      const next = Math.max(2, Math.min(98, prev + (Math.random()-0.42)*18));
-      setMeter(id, next);
-    }
-  }, 80);
-}
-function stopMeter() { clearInterval(meterTimer); meterTimer = null; setMeter("desktop",0); setMeter("mic",0); }
+// ── audio mixer ────────────────────────────────────────────────────────────
 function setMeter(id, pct) {
-  document.getElementById("bar-"+id).style.width = pct + "%";
-  const db = pct < 2 ? "–∞" : (20*Math.log10(pct/100)).toFixed(1) + " dB";
-  document.getElementById("db-"+id).textContent = db;
+  $("bar-"+id).style.width=pct+"%";
+  const db=pct<1?"–∞":(20*Math.log10(pct/100)).toFixed(1)+" dB";
+  $("db-"+id).textContent=db;
 }
-function toggleMute(id) {
-  muted[id] = !muted[id];
-  const btn = document.getElementById("mute-"+id);
-  btn.textContent = muted[id] ? "🔇" : "🔊";
-  btn.classList.toggle("muted", muted[id]);
+function fakeMeter() {
+  for (const id of ["desktop","mic"]) {
+    if (muted[id]){setMeter(id,0);continue;}
+    const bar=$("bar-"+id);
+    const prev=parseFloat(bar.style.width)||30;
+    setMeter(id, Math.max(1,Math.min(98,prev+(Math.random()-.42)*18)));
+  }
+}
+function startMeter(){if(!meterTimer)meterTimer=setInterval(fakeMeter,80);}
+function stopMeter(){clearInterval(meterTimer);meterTimer=null;setMeter("desktop",0);setMeter("mic",0);}
+function toggleMute(id){
+  muted[id]=!muted[id];
+  const btn=$("mute-"+id);
+  btn.textContent=muted[id]?"🔇":"🔊"; btn.classList.toggle("muted",muted[id]);
+  patch({audio:{[id+"_muted"]:muted[id]}});
+}
+function setVol(id,v){
+  vol[id]=+v;
+  patch({audio:{[id+"_volume"]:+v/100}});
 }
 
-// ── paint state ───────────────────────────────────────────────────────────
+// ── overlay / bg live patches ───────────────────────────────────────────────
+let patchTimer=null;
+function patchOverlay() {
+  clearTimeout(patchTimer);
+  patchTimer=setTimeout(()=>{
+    patch({overlay:{text:$("ov-text").value,
+                    position:$("ov-pos").value,
+                    font_size:+$("ov-size").value}});
+  },400);
+}
+function patchBg() {
+  const mode=$("bgmode").value;
+  patch({background:{mode,color:$("bgcolor").value,image:$("bgimage").value}});
+}
+function onBgChange() {
+  const m=$("bgmode").value;
+  $("bgcolor-row").style.display=(m==="color"||m==="key")?"flex":"none";
+  $("bgimage-row").style.display=(m==="image")?"flex":"none";
+  patchBg();
+}
+
+// ── zoom / pan ─────────────────────────────────────────────────────────────
+function zoomStep(delta) {
+  liveZoom=Math.max(1.0,Math.min(4.0,+(liveZoom+delta).toFixed(2)));
+  updateZoomUI();
+  patch({camera:{zoom:liveZoom,pan_x:livePanX,pan_y:livePanY}});
+}
+function resetZoom() {
+  liveZoom=1.0; livePanX=0.0; livePanY=0.0;
+  updateZoomUI();
+  patch({camera:{zoom:1.0,pan_x:0.0,pan_y:0.0}});
+}
+function updateZoomUI() {
+  $("zoom-val").textContent=liveZoom.toFixed(2)+"×";
+  $("stat-zoom").textContent=liveZoom.toFixed(2)+"×";
+}
+// Drag-to-pan on the preview.
+let dragging=false, dragStart={x:0,y:0};
+$("preview-pane").addEventListener("mousedown",e=>{
+  if (e.target.classList.contains("zoom-btn")||e.target.id==="zoom-val") return;
+  dragging=true; dragStart={x:e.clientX,y:e.clientY};
+});
+window.addEventListener("mousemove",e=>{
+  if (!dragging||liveZoom<=1) return;
+  const dx=(e.clientX-dragStart.x)/$("preview-pane").clientWidth;
+  const dy=(e.clientY-dragStart.y)/$("preview-pane").clientHeight;
+  dragStart={x:e.clientX,y:e.clientY};
+  livePanX=Math.max(-1,Math.min(1,livePanX+dx*2));
+  livePanY=Math.max(-1,Math.min(1,livePanY+dy*2));
+  patch({camera:{zoom:liveZoom,pan_x:+livePanX.toFixed(3),pan_y:+livePanY.toFixed(3)}});
+});
+window.addEventListener("mouseup",()=>dragging=false);
+$("preview-pane").addEventListener("wheel",e=>{
+  e.preventDefault();
+  zoomStep(e.deltaY<0?0.1:-0.1);
+},{passive:false});
+
+// ── SSE event bus ───────────────────────────────────────────────────────────
+let subOverlayTimer=null;
+function connectSSE() {
+  const es=new EventSource("/api/events");
+  es.onmessage=e=>{
+    try { handleEvent(JSON.parse(e.data)); } catch(_) {}
+  };
+  es.onerror=()=>setTimeout(connectSSE,3000);
+}
+function handleEvent(ev) {
+  const type=ev.type||"";
+
+  if (type==="subtitle") {
+    const el=$("sub-overlay");
+    el.textContent=ev.text||"";
+    el.style.opacity="1";
+    clearTimeout(subOverlayTimer);
+    subOverlayTimer=setTimeout(()=>{el.style.opacity="0";setTimeout(()=>el.textContent="",300);},
+                               ev.duration_ms||3000);
+  }
+  if (type==="overlay") showOverlayAlert(ev.text, ev.ttl_ms||5000);
+  if (type==="alert")   addInsight(type+"-"+(ev.level||"info"), ev.level?.toUpperCase()||"INFO", ev.message||"");
+  if (type==="frame_desc") addInsight("frame_desc","🤖 AI Vision", ev.description||"");
+  if (type==="bg_suggestion") showOverlayAlert(`💡 Background suggestion: ${ev.suggestion}`, 6000);
+  if (type==="config_patch" && ev.patch?.camera) {
+    const c=ev.patch.camera;
+    if (c.zoom!==undefined) { liveZoom=c.zoom; livePanX=c.pan_x||0; livePanY=c.pan_y||0; updateZoomUI(); }
+  }
+  if (type==="stats") {
+    if (ev.fps!==undefined)     $("stat-fps").textContent=ev.fps.toFixed(1);
+    if (ev.bitrate_kbps!==undefined) $("stat-br").textContent=ev.bitrate_kbps.toFixed(0)+"k";
+    if (ev.dropped!==undefined)  $("stat-drop").textContent=ev.dropped;
+  }
+}
+function showOverlayAlert(text, ttl) {
+  const el=$("overlay-alerts");
+  const d=document.createElement("div"); d.className="ov-alert"; d.textContent=text;
+  el.appendChild(d);
+  setTimeout(()=>d.remove(), ttl);
+  while(el.children.length>5) el.firstChild.remove();
+}
+function addInsight(cls, label, text) {
+  const log=$("insights-log");
+  const d=document.createElement("div"); d.className="insight-item "+cls;
+  d.innerHTML=`<div class="insight-type">${label}</div>${text}`;
+  log.appendChild(d);
+  log.scrollTop=log.scrollHeight;
+  while(log.children.length>80) log.firstChild.remove();
+}
+
+// ── plugins panel ──────────────────────────────────────────────────────────
+function renderPlugins(plugins) {
+  const el=$("plugin-list"); el.innerHTML="";
+  for (const p of plugins) {
+    const statusCls=!p.available?"unavail":p.running?"running":"";
+    const statusLbl=!p.available?"not installed":p.running?"running":"stopped";
+    const d=document.createElement("div"); d.className="plugin-card";
+    d.innerHTML=`
+      <div class="plugin-top">
+        <span class="plugin-name">${p.label}</span>
+        <span class="plugin-badge ${statusCls}">${statusLbl}</span>
+        <label class="toggle-sw">
+          <input type="checkbox" ${p.enabled?"checked":""} onchange="togglePlugin('${p.id}',this.checked)">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="plugin-desc">${p.description}</div>`;
+    el.appendChild(d);
+  }
+}
+async function togglePlugin(id, on) {
+  const r=await api(`/api/plugins/${id}/${on?"enable":"disable"}`, {});
+  renderPlugins(r.plugins||[]);
+}
+async function refreshPlugins() {
+  const r=await api("/api/plugins");
+  renderPlugins(r.plugins||[]);
+}
+
+// ── paint & controls ────────────────────────────────────────────────────────
 function paint(state) {
-  const e = state.engine;
-  const pill = $("status-pill");
-  pill.textContent = e.state.toUpperCase();
-  pill.className = "pill" + (e.state==="live"?" live":e.state==="error"?" error":"");
-
-  const live = e.state === "live";
-  $("uptime-chip").textContent = live ? `${e.uptime_s}s  ·  ${(e.outputs||[]).join(", ")}` : "";
-  $("rec-indicator").className = (live && state.config?.record?.enabled) ? "on" : "";
-  $("btn-go").disabled = live;
-  $("btn-go").className = live ? "live" : "";
-  $("btn-stop").disabled = !live;
-
-  const diag = $("diag-bar");
-  if (e.error) diag.textContent = "⚠ " + e.error;
-  else if (e.diagnostics?.length) diag.textContent = e.diagnostics[e.diagnostics.length-1];
-  else diag.textContent = live ? "Encoder running" : "Ready";
-
-  // preview managed by pollPreview(); setPlayer skips if already loaded
-
+  const e=state.engine, cfg=state.config;
+  const pill=$("status-pill");
+  pill.textContent=e.state.toUpperCase();
+  pill.className="pill"+(e.state==="live"?" live":e.state==="error"?" error":"");
+  const live=e.state==="live";
+  $("rec-dot").className=(live&&cfg?.record?.enabled)?"on":"";
+  $("btn-go").disabled=live; $("btn-go").className=live?"live":"";
+  $("btn-stop").disabled=!live;
+  const diag=$("diag");
+  if (e.error) diag.textContent="⚠ "+e.error;
+  else if (e.diagnostics?.length) diag.textContent=e.diagnostics.at(-1);
+  else diag.textContent=live?"Encoder running":"Ready";
   if (live) startMeter(); else stopMeter();
+  if (cfg?.camera) {
+    liveZoom=cfg.camera.zoom||1.0;
+    livePanX=cfg.camera.pan_x||0;
+    livePanY=cfg.camera.pan_y||0;
+    updateZoomUI();
+  }
 }
 
-// ── stream controls ───────────────────────────────────────────────────────
 async function goLive() {
-  $("btn-go").disabled = true;
-  const sc = currentScene();
-  const sceneId = sc?.id?.startsWith("scene_") ? "camera" : (sc?.id || "camera");
-  const size = ($("camsize").value || "1280x720").split("x");
-  const ov = {
-    scene: sceneId,
-    camera: { device:$("camdev").value, fps:+$("camfps").value,
-              width:+size[0], height:+size[1] },
-    audio: { device: $("camaud").value || "default" },
-    record: { enabled: $("record").checked },
-    video: { bitrate_k:+$("bitrate").value, preset:$("preset").value },
-    outputs: {}
+  $("btn-go").disabled=true;
+  const sc=currentScene();
+  const sceneId=sc?.id?.startsWith("scene_")?"camera":(sc?.id||"camera");
+  const size=($("camsize").value||"1280x720").split("x");
+  const ov={
+    scene:sceneId,
+    camera:{device:$("camdev").value,fps:+$("camfps").value,
+            width:+size[0],height:+size[1],
+            zoom:liveZoom,pan_x:livePanX,pan_y:livePanY},
+    audio:{device:$("camaud").value||"default"},
+    record:{enabled:$("record").checked},
+    video:{bitrate_k:+$("bitrate").value,preset:$("preset").value},
+    overlay:{text:$("ov-text").value,position:$("ov-pos").value,font_size:+$("ov-size").value},
+    outputs:{}
   };
   for (const p of PLATFORMS) {
-    ov.outputs[p.id] = { enabled:$("en_"+p.id).checked, url:$("url_"+p.id).value };
-    const k = $("key_"+p.id).value;
-    if (k) ov.outputs[p.id].key = k;
+    ov.outputs[p.id]={enabled:$("en_"+p.id).checked,url:$("url_"+p.id).value};
+    const k=$("key_"+p.id).value; if(k) ov.outputs[p.id].key=k;
   }
-  const st = await api("/api/start", {config:ov});
-  paint(st);
+  const st=await api("/api/start",{config:ov}); paint(st);
 }
-
 async function stopLive() {
-  $("btn-stop").disabled = true;
-  const st = await api("/api/stop", {});
-  paint(st);
+  $("btn-stop").disabled=true;
+  const st=await api("/api/stop",{}); paint(st);
 }
 
-// ── poll ──────────────────────────────────────────────────────────────────
-async function pollPreview() {
-  if (currentPlayerUrl) return; // already playing
-  try {
-    const r = await fetch("/live/preview.m3u8", {method:"HEAD"});
-    if (r.ok) setPlayer("/live/preview.m3u8");
-  } catch(_) {}
-}
+// ── bg controls init ────────────────────────────────────────────────────────
+onBgChange();
 
-async function refresh() {
-  try {
-    S = await api("/api/state");
-    paint(S);
-    if (S.engine.state !== "live") pollPreview();
-  } catch(_) { $("status-pill").textContent = "OFFLINE"; $("status-pill").className = "pill error"; }
-}
-
-// ── boot ──────────────────────────────────────────────────────────────────
+// ── boot ───────────────────────────────────────────────────────────────────
 async function boot() {
-  try {
-    S = await api("/api/state");
-  } catch(_) {
-    $("status-pill").textContent = "OFFLINE"; $("status-pill").className = "pill error";
-    setTimeout(boot, 3000); return;
-  }
-  const cfg = S.config;
-  $("bitrate").value = cfg.video.bitrate_k;
-  $("preset").value  = cfg.video.preset;
-  $("record").checked = !!cfg.record?.enabled;
+  try { S=await api("/api/state"); }
+  catch(_){ $("status-pill").textContent="OFFLINE"; $("status-pill").className="pill error";
+            setTimeout(boot,3000); return; }
+  const cfg=S.config;
+  $("bitrate").value=cfg.video.bitrate_k;
+  $("preset").value=cfg.video.preset;
+  $("record").checked=!!cfg.record?.enabled;
+  $("ov-text").value=cfg.overlay?.text||"";
+  $("ov-pos").value=cfg.overlay?.position||"bl";
+  $("ov-size").value=cfg.overlay?.font_size||48;
+  $("bgmode").value=cfg.background?.mode||"none";
+  $("bgcolor").value=cfg.background?.color||"#1a2233";
+  $("bgimage").value=cfg.background?.image||"";
+  onBgChange();
   renderDests(cfg);
-
-  try {
-    const scan = await api("/api/scan");
-    renderCameras(scan, cfg);
-  } catch(_) {}
-
-  renderScenes();
-  renderSources();
-  $("camdev").onchange = async () => {
-    const scan = await api("/api/scan");
-    renderCameras(scan, S.config);
-  };
-
+  try { const scan=await api("/api/scan"); renderCameras(scan,cfg); } catch(_){}
+  renderScenes(); renderSources();
+  $("camdev").onchange=async()=>{ const sc=await api("/api/scan"); renderCameras(sc,S.config); };
   paint(S);
-  $("btn-go").disabled = false;
-
-  // Start polling for preview
+  $("btn-go").disabled=false;
+  await refreshPlugins();
+  connectSSE();
   pollPreview();
-  setInterval(refresh, 4000);
-  setInterval(pollPreview, 2000);
+  setInterval(()=>api("/api/state").then(st=>{S=st;paint(st);}).catch(()=>{}), 5000);
+  setInterval(pollPreview,2000);
 }
-
 boot();
 </script>
 </body>

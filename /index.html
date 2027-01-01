@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CurveCast — streaming studio</title>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --line:#2d333b; --fg:#e6edf3; --dim:#8b949e; --accent:#ff6b00; --ok:#3fb950; --bad:#f85149; }
+  * { box-sizing:border-box; margin:0; }
+  body { background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; padding:24px; max-width:960px; margin:auto; }
+  header { display:flex; align-items:center; gap:14px; margin-bottom:18px; }
+  h1 { font-size:22px; letter-spacing:.5px; }
+  h1 span { color:var(--accent); }
+  .pill { padding:3px 14px; border-radius:99px; font-size:13px; font-weight:600; background:var(--card); border:1px solid var(--line); }
+  .pill.live { background:#0f2e1a; color:var(--ok); border-color:var(--ok); }
+  .pill.error { background:#3a1113; color:var(--bad); border-color:var(--bad); }
+  .grid { display:grid; grid-template-columns:1fr 340px; gap:18px; }
+  @media (max-width:820px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:18px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:1px; color:var(--dim); margin-bottom:12px; }
+  #preview { width:100%; aspect-ratio:16/9; background:#000; border-radius:8px; display:block; }
+  label { display:block; font-size:13px; color:var(--dim); margin:10px 0 4px; }
+  select, input { width:100%; background:#0d1117; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:14px; }
+  input[type=checkbox], input[type=radio]{ width:auto; }
+  .row { display:flex; gap:10px; }
+  .row > * { flex:1; }
+  .dest { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:8px; }
+  .dest .top { display:flex; align-items:center; gap:8px; font-weight:600; }
+  .dest .top small { margin-left:auto; color:var(--dim); font-weight:400; }
+  .btns { display:flex; gap:10px; margin-top:6px; }
+  button { flex:1; padding:12px; border:0; border-radius:10px; font-size:15px; font-weight:700; cursor:pointer; }
+  #go { background:var(--accent); color:#000; }
+  #stop { background:var(--card); color:var(--bad); border:1px solid var(--bad); }
+  button:disabled { opacity:.4; cursor:default; }
+  #diag { font:12px/1.6 ui-monospace, monospace; color:var(--dim); white-space:pre-wrap; max-height:110px; overflow:auto; }
+  .hint { font-size:12px; color:var(--dim); margin-top:6px; }
+  .chip { font-size:11px; padding:2px 8px; border-radius:99px; border:1px solid var(--line); color:var(--dim); }
+  .chip.on { color:var(--accent); border-color:var(--accent); }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Curve<span>Cast</span></h1>
+  <div id="pill" class="pill">LOADING</div>
+  <div id="uptime" class="chip"></div>
+</header>
+
+<div class="grid">
+  <div>
+    <div class="card">
+      <h2>Preview</h2>
+      <video id="preview" controls muted autoplay playsinline></video>
+      <p class="hint">Local HLS preview of exactly what you are sending out.</p>
+    </div>
+    <div class="card">
+      <h2>Diagnostics</h2>
+      <div id="diag">idle</div>
+    </div>
+    <div class="card">
+      <h2>Recordings</h2>
+      <div id="recordings" class="hint">none yet</div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>Scene</h2>
+      <div class="row">
+        <label><input type="radio" name="scene" value="camera"> Person only</label>
+        <label><input type="radio" name="scene" value="screen+cam"> Screen + camera</label>
+      </div>
+      <label>Camera</label>
+      <select id="camdev"></select>
+      <div class="row">
+        <div><label>Resolution</label><select id="camsize"></select></div>
+        <div><label>FPS</label><select id="camfps"><option>30</option><option>24</option><option>60</option></select></div>
+      </div>
+      <button id="rescan" style="background:var(--line);color:var(--fg);font-size:13px;padding:8px;">Rescan devices</button>
+    </div>
+
+    <div class="card">
+      <h2>Background (person focus)</h2>
+      <select id="bgmode">
+        <option value="none">Keep real background</option>
+        <option value="blur">Blur background</option>
+        <option value="color">Solid studio color</option>
+        <option value="gradient">Studio gradient</option>
+        <option value="image">Photo (JPG/PNG)</option>
+        <option value="video">Video loop</option>
+        <option value="key">Chroma key (physical green screen)</option>
+      </select>
+      <div class="row" id="bgrow">
+        <div><label>Color / key</label><input type="color" id="bgcolor" value="#1a2233"></div>
+        <div><label>Photo path</label><input type="text" id="bgimage" placeholder="/path/to/backdrop.jpg"></div>
+      </div>
+      <label>Background video path</label>
+      <input type="text" id="bgvideo" placeholder="/path/to/loop.mp4">
+      <div class="row">
+        <div><label>Key tolerance</label><input type="number" id="keytol" value="60" min="10" max="200"></div>
+        <div><label>Mask every N frames (1 = max quality)</label><input type="number" id="everyn" value="1" min="1" max="6"></div>
+      </div>
+      <p class="hint">Segmentation runs on CPU with a 0.46MB model (onnxruntime loaded at runtime). Chroma key needs a physical green screen and no model. For a transparent camera in OBS: solid color #00FF00 + OBS chroma key.</p>
+    </div>
+
+    <div class="card">
+      <h2>Destinations</h2>
+      <div id="dests"></div>
+      <label><input type="checkbox" id="record"> Record locally (MP4)</label>
+      <div class="row" style="margin-top:10px">
+        <div><label>Bitrate (kbps)</label><input type="number" id="bitrate" value="4500"></div>
+        <div><label>x264 preset</label>
+          <select id="preset"><option>ultrafast</option><option selected>veryfast</option><option>faster</option><option>medium</option></select></div>
+      </div>
+    </div>
+
+    <div class="btns">
+      <button id="go">GO LIVE</button>
+      <button id="stop" disabled>STOP</button>
+    </div>
+    <p class="hint">Stream keys are stored in your local config.json and never sent back to this page.<br>
+    Substack: generate a fresh key for every stream (dashboard, Create, Live video, "Go live with stream key") and paste the server URL shown there.</p>
+  </div>
+</div>
+
+<script>
+let S = null, hls = null;
+
+const $ = id => document.getElementById(id);
+const platforms = [["twitch","Twitch"],["youtube","YouTube"],["kick","Kick"],["substack","Substack"],["custom","Custom RTMP"]];
+
+async function api(p, body){
+  const r = await fetch(p, body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : undefined);
+  return r.json();
+}
+
+function renderDests(cfg){
+  const el = $("dests"); el.innerHTML = "";
+  for (const [id, label] of platforms){
+    const o = cfg.outputs[id] || {};
+    const d = document.createElement("div"); d.className = "dest";
+    d.innerHTML = `<div class="top"><input type="checkbox" id="en_${id}" ${o.enabled?"checked":""}>
+      <span>${label}</span><small>${o.has_key ? "key saved" : "no key"}</small></div>
+      <label>RTMP URL</label><input id="url_${id}" value="${(o.url||"").replace(/"/g,"&quot;")}" placeholder="rtmp://…">
+      <label>Stream key ${o.has_key ? "(leave empty to keep, type to replace)" : ""}</label>
+      <input id="key_${id}" type="password" placeholder="${o.has_key ? "••••••••" : "paste key"}">`;
+    el.appendChild(d);
+  }
+}
+
+function renderCameras(scan, cfg){
+  const sel = $("camdev"); sel.innerHTML = "";
+  const cams = scan.cameras.length ? scan.cameras : [{device:cfg.camera.device, formats:[]}];
+  for (const c of cams){
+    const o = document.createElement("option");
+    o.value = c.device; o.textContent = c.device + (c.formats.length ? `  (${c.formats[0]}…)` : "");
+    sel.appendChild(o);
+  }
+  sel.value = cfg.camera.device;
+  const size = $("camsize"); size.innerHTML = "";
+  const fmts = (cams.find(c => c.device === sel.value) || {}).formats || [];
+  const list = fmts.length ? fmts : [`${cfg.camera.width}x${cfg.camera.height}`];
+  for (const f of list){ const o = document.createElement("option"); o.value = f; o.textContent = f; size.appendChild(o); }
+  size.value = `${cfg.camera.width}x${cfg.camera.height}`;
+  if (scan.audio.length){
+    const a = $("camfps"); // keep fps simple; audio select below
+  }
+  let wrap = $("audwrap");
+  if (!wrap){
+    wrap = document.createElement("div"); wrap.id = "audwrap";
+    wrap.innerHTML = `<label>Audio input</label><select id="audio"></select>`;
+    $("rescan").before(wrap);
+  }
+  const aud = wrap.querySelector("#audio"); aud.innerHTML = "";
+  for (const s of scan.audio){
+    const o = document.createElement("option");
+    o.value = s.device; o.textContent = s.device + (s.monitor ? "  (desktop audio)" : "");
+    aud.appendChild(o);
+  }
+  aud.value = cfg.audio.device;
+  if (scan.screen){
+    // hint only; keep configured values
+  }
+}
+
+function setPlayer(url){
+  const v = $("preview");
+  if (hls){ hls.destroy(); hls = null; }
+  v.src = ""; v.removeAttribute("src");
+  if (!url) return;
+  if (v.canPlayType("application/vnd.apple.mpegurl")){ v.src = url; return; }
+  if (window.Hls && Hls.isSupported()){
+    hls = new Hls({lowLatencyMode:true, liveSyncDurationCount:3});
+    hls.loadSource(url); hls.attachMedia(v);
+  }
+}
+
+function paint(state){
+  const e = state.engine;
+  const pill = $("pill");
+  pill.textContent = e.state.toUpperCase();
+  pill.className = "pill" + (e.state === "live" ? " live" : e.state === "error" ? " error" : "");
+  $("uptime").textContent = e.state === "live" ? e.uptime_s + "s · " + e.outputs.join(", ") : "";
+  $("go").disabled = e.state === "live";
+  $("stop").disabled = e.state !== "live";
+  $("diag").textContent = e.error ? "ERROR: " + e.error + "\n" : "";
+  $("diag").textContent += e.diagnostics.join("\n") || "encoder quiet";
+  setPlayer(e.state === "live" ? "/live/preview.m3u8" : null);
+}
+
+async function refresh(){
+  try {
+    S = await api("/api/state");
+    if (!document.querySelector('input[name=scene]')){
+      paint(S); return;
+    }
+    paint(S);
+  } catch(e){ $("pill").textContent = "OFFLINE"; }
+}
+
+async function boot(){
+  S = await api("/api/state");
+  const cfg = S.config;
+  document.querySelectorAll('input[name=scene]').forEach(r => { r.checked = r.value === cfg.scene; });
+  $("camfps").value = String(cfg.camera.fps);
+  $("bgmode").value = cfg.background.mode;
+  $("bgcolor").value = cfg.background.color;
+  $("bgimage").value = cfg.background.image || "";
+  $("record").checked = !!cfg.record.enabled;
+  $("bitrate").value = cfg.video.bitrate_k;
+  $("preset").value = cfg.video.preset;
+  renderDests(cfg);
+  const scan = await api("/api/scan");
+  renderCameras(scan, cfg);
+  api("/api/recordings").then(r => {
+    $("recordings").innerHTML = r.recordings.length
+      ? r.recordings.map(x => `<a href="/recordings/${x.name}">${x.name}</a> · ${x.size_mb} MB`).join("<br>")
+      : "none yet";
+  });
+  paint(S);
+}
+
+$("rescan").onclick = async () => { renderCameras(await api("/api/scan"), S.config); };
+$("go").onclick = async () => {
+  const ov = {
+    scene: document.querySelector('input[name=scene]:checked').value,
+    camera: { device: $("camdev").value, fps: +$("camfps").value },
+    audio: { device: ($("audio") || {}).value || "default" },
+    background: { mode: $("bgmode").value, color: $("bgcolor").value, image: $("bgimage").value,
+      video: $("bgvideo").value, key_tolerance: +$("keytol").value, every_n: +$("everyn").value },
+    record: { enabled: $("record").checked },
+    video: { bitrate_k: +$("bitrate").value, preset: $("preset").value },
+    outputs: {}
+  };
+  const size = ($("camsize").value || "1280x720").split("x");
+  ov.camera.width = +size[0]; ov.camera.height = +size[1];
+  for (const [id] of platforms){
+    ov.outputs[id] = { enabled: $("en_" + id).checked, url: $("url_" + id).value };
+    const k = $("key_" + id).value;
+    if (k !== "") ov.outputs[id].key = k;         // absent = keep stored
+  }
+  const st = await api("/api/start", {config: ov});
+  paint(st); setTimeout(refresh, 1500);
+};
+$("stop").onclick = async () => paint(await api("/api/stop", {}));
+$("bgmode").onchange = () => {
+  const m = $("bgmode").value;
+  $("bgcolor").disabled = !(m === "color" || m === "gradient");
+  $("bgimage").disabled = m !== "image";
+  $("bgvideo").disabled = m !== "video";
+  $("keytol").disabled = m !== "key";
+  $("everyn").disabled = m === "none" || m === "key";
+};
+$("camdev").onchange = async () => { renderCameras(await api("/api/scan"), S.config); };
+$("bgmode").onchange();
+
+boot();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

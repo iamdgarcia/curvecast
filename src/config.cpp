@@ -78,14 +78,19 @@ void apply_overrides(json& cfg, const json& ov) {
 // Kept in one place so the default file stays reviewable in the repo.
 const char* DEFAULTS_JSON = R"json({
   "scene": "camera",
-  "camera": {"device": "/dev/video0", "width": 1280, "height": 720, "fps": 30},
+  "camera": {"device": "/dev/video0", "width": 1280, "height": 720, "fps": 30,
+             "zoom": 1.0, "pan_x": 0.0, "pan_y": 0.0},
   "screen": {"display": ":0.0", "width": 1920, "height": 1080, "fps": 30},
-  "audio": {"device": "default"},
+  "audio": {"device": "default", "volume": 1.0, "mic_volume": 1.0},
   "pip": {"position": "br", "width": 480, "margin": 24},
   "background": {"mode": "none", "color": "#1a2233", "image": "", "video": "",
             "key_color": "#00b140", "key_tolerance": 60, "every_n": 1,
             "model_path": "models/selfie_segmentation_landscape.onnx",
             "virtual_camera": ""},
+  "overlay": {"text": "", "font_size": 48, "color": "white",
+               "position": "bl", "logo": ""},
+  "subtitles": {"enabled": false, "model": "base", "language": "auto",
+                "font_size": 36, "color": "white", "outline": true},
   "video": {"encoder": "libx264", "bitrate_k": 4500, "preset": "veryfast",
             "gop": 60, "vaapi_device": "/dev/dri/renderD128"},
   "record": {"enabled": true}

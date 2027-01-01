@@ -24,7 +24,8 @@ json enabled_outputs(const json& cfg);
 
 std::string video_filter(const std::string& scene, const json& cam,
                          const json& screen, const json& pip,
-                         const std::string& encoder = "libx264");
+                         const std::string& encoder = "libx264",
+                         const json& overlay = json::object());
 
 std::vector<std::string> camera_input_args(const json& cam);
 std::vector<std::string> pipe_input_args(const json& cam);
@@ -43,7 +44,8 @@ std::vector<std::string> build_command(const std::string& scene, const json& cam
                                        const std::string& hls_path,
                                        const std::string& bg_mode,
                                        const std::string& ffmpeg = "ffmpeg",
-                                       const std::string& audio_source = "pulse");
+                                       const std::string& audio_source = "pulse",
+                                       const json& overlay = json::object());
 
 // Capture-only FFmpeg feeding raw RGB frames to the background remover.
 // source: "v4l2" (device) or "lavfi" (synthetic, for --smoke-seg).

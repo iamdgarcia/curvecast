@@ -72,22 +72,65 @@ static int pip_index(const std::string& pos) {
     return 3; // "br"
 }
 
+// Build crop filter string for zoom/pan (zoom≥1.0, pan_x/pan_y in [-1,1]).
+static std::string crop_filter(const json& cam) {
+    double zoom = cam.value("zoom", 1.0);
+    if (zoom <= 1.0) return "";
+    int w = cam.value("width", 1280), h = cam.value("height", 720);
+    int cw = (int)(w / zoom) & ~1, ch = (int)(h / zoom) & ~1;
+    double px = cam.value("pan_x", 0.0), py = cam.value("pan_y", 0.0);
+    // pan_x/pan_y in [-1,1]: 0 = centre, 1 = rightmost/bottommost valid crop
+    int max_ox = w - cw, max_oy = h - ch;
+    int ox = (int)(max_ox * (px + 1.0) / 2.0) & ~1;
+    int oy = (int)(max_oy * (py + 1.0) / 2.0) & ~1;
+    return "crop=" + std::to_string(cw) + ":" + std::to_string(ch) +
+           ":" + std::to_string(ox) + ":" + std::to_string(oy) + ",";
+}
+
+// Build drawtext chain for text overlay + optional logo.
+static std::string overlay_filters(const json& ov, int w, int h) {
+    std::string chain;
+    std::string text = ov.value("text", "");
+    if (!text.empty()) {
+        // Escape single quotes in the text for ffmpeg filter syntax
+        std::string escaped;
+        for (char c : text)
+            escaped += (c == '\'' ? "'\\\\''" : std::string(1, c));
+        std::string pos = ov.value("position", "bl");
+        std::string x = (pos == "tl" || pos == "bl") ? "10" : "w-text_w-10";
+        std::string y = (pos == "tl" || pos == "tr") ? "10" : "h-text_h-10";
+        int fs = ov.value("font_size", 48);
+        std::string color = ov.value("color", "white");
+        chain += ",drawtext=text='" + escaped + "':fontsize=" +
+                 std::to_string(fs) + ":fontcolor=" + color +
+                 ":x=" + x + ":y=" + y +
+                 ":shadowcolor=black:shadowx=2:shadowy=2";
+    }
+    // subtitle file overlay — whisper sidecar writes /tmp/cc_subs.srt
+    // drawtext with a textfile that updates each line
+    // shortcut: file-based sub overlay; proper ASS overlay needs libass build
+    return chain;
+}
+
 std::string video_filter(const std::string& scene, const json& cam,
                          const json& screen, const json& pip,
-                         const std::string& encoder) {
+                         const std::string& encoder,
+                         const json& overlay) {
+    int w = cam.value("width", 1280), h = cam.value("height", 720);
+    std::string crop = crop_filter(cam);
+    std::string ov_chain = overlay_filters(overlay, w, h);
     const char* tail = encoder == "h264_vaapi" ? "format=nv12,hwupload[v]"
                                                : "format=yuv420p[v]";
     if (scene == "camera") {
-        return "[0:v]scale=" + std::to_string(cam["width"].get<int>()) + ":" +
-               std::to_string(cam["height"].get<int>()) + "," + tail;
+        return "[0:v]" + crop + "scale=" + std::to_string(w) + ":" +
+               std::to_string(h) + ov_chain + "," + tail;
     }
     std::string pos = replace_all(PIP_POS[pip_index(pip.value("position", "br"))],
                                   "{m}", std::to_string(pip.value("margin", 24)));
-    // overlay composites on CPU, then the encode path takes over
-    return "[0:v]scale=" + std::to_string(pip.value("width", 480)) + ":-2[cam];"
-           "[1:v]scale=" + std::to_string(screen["width"].get<int>()) + ":" +
-           std::to_string(screen["height"].get<int>()) + "[scr];"
-           "[scr][cam]overlay=" + pos + "[o];[o]" + tail;
+    return "[0:v]" + crop + "scale=" + std::to_string(pip.value("width", 480)) + ":-2[cam];"
+           "[1:v]scale=" + std::to_string(screen.value("width", 1920)) + ":" +
+           std::to_string(screen.value("height", 1080)) + "[scr];"
+           "[scr][cam]overlay=" + pos + ov_chain + "[o];[o]" + tail;
 }
 
 static std::vector<std::string> concat(std::vector<std::string> a,
@@ -171,24 +214,34 @@ std::vector<std::string> build_command(const std::string& scene, const json& cam
                                        const std::string& hls_path,
                                        const std::string& bg_mode,
                                        const std::string& ffmpeg,
-                                       const std::string& audio_source) {
+                                       const std::string& audio_source,
+                                       const json& overlay) {
     bool processed = bg_mode != "none";
     std::vector<std::string> args = {ffmpeg, "-hide_banner", "-loglevel",
-                                     "warning", "-nostdin"};
+                                     "warning", "-nostdin",
+                                     // Enable ffmpeg progress output for stats
+                                     "-progress", "pipe:2"};
     args = concat(args, processed ? pipe_input_args(cam) : camera_input_args(cam));
     if (scene == "screen+cam") args = concat(args, screen_input_args(screen));
     args = concat(args, audio_input_args(audio, audio_source));
 
+    // Build filter chain: crop/zoom -> scene composite -> overlay -> subtitle
+    std::string vf = video_filter(scene, cam, screen, pip,
+                                  video.value("encoder", "libx264"), overlay);
+    // Subtitle file overlay: whisper plugin writes /tmp/cc/subtitle.txt
+    // drawtext reload=1 re-reads the file every frame — zero latency update
+    vf += ",drawtext=textfile=/tmp/cc/subtitle.txt"
+          ":reload=1:fontsize=42:fontcolor=white"
+          ":x=(w-text_w)/2:y=h-text_h-40"
+          ":shadowcolor=black@0.8:shadowx=2:shadowy=2"
+          ":box=1:boxcolor=black@0.4:boxborderw=8";
+
     args.push_back("-filter_complex");
-    args.push_back(video_filter(scene, cam, screen, pip,
-                                video.value("encoder", "libx264")));
-    args.push_back("-map");
-    args.push_back("[v]");
-    args.push_back("-map");
-    args.push_back(scene == "screen+cam" ? "2:a" : "1:a");
+    args.push_back(vf);
+    args.push_back("-map"); args.push_back("[v]");
+    args.push_back("-map"); args.push_back(scene == "screen+cam" ? "2:a" : "1:a");
     args = concat(args, encoder_args(video));
-    args.push_back("-f");
-    args.push_back("tee");
+    args.push_back("-f"); args.push_back("tee");
     args.push_back(tee_spec(outputs, record_path, hls_path));
     return args;
 }

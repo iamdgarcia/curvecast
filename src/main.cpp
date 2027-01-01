@@ -9,7 +9,9 @@
 #include "config.h"
 #include "detect.h"
 #include "engine.h"
+#include "events.h"
 #include "pipeline.h"
+#include "plugins.h"
 #include "seg.h"
 #include "server.h"
 
@@ -380,8 +382,15 @@ int main(int argc, char** argv) {
     std::string static_dir = (fs::path(exe_dir()) / "static").string();
     if (!fs::exists(static_dir + "/index.html"))
         static_dir = (fs::current_path() / "static").string();
-    Session session(base.string(), ffmpeg);
-    PreviewSession preview(base.string(), ffmpeg);
-    return serve(host, port, config_path, base.string(), static_dir, ffmpeg,
-                 session, preview);
+    std::string runtime_dir = "/tmp/cc";
+    std::string plugins_dir  = (fs::path(exe_dir()) / "plugins").string();
+    if (!fs::exists(plugins_dir + "/whisper_subtitles.py"))
+        plugins_dir = (fs::current_path() / "plugins").string();
+    Session        session(base.string(), ffmpeg);
+    PreviewSession preview(base.string(), runtime_dir, ffmpeg);
+    PluginManager  plugins(plugins_dir, runtime_dir);
+    EventBus       bus;
+    return serve(host, port, config_path, base.string(), static_dir,
+                 plugins_dir, runtime_dir, ffmpeg,
+                 session, preview, plugins, bus);
 }

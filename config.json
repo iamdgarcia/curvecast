@@ -1,71 +1,91 @@
 {
-  "scene": "camera",
-  "camera": {
-    "device": "/dev/video0",
-    "width": 1280,
-    "height": 720,
-    "fps": 30
-  },
-  "screen": {
-    "display": ":0.0",
-    "width": 1920,
-    "height": 1080,
-    "fps": 30
-  },
   "audio": {
-    "device": "default"
-  },
-  "pip": {
-    "position": "br",
-    "width": 480,
-    "margin": 24
+    "device": "default",
+    "mic_volume": 1.0,
+    "volume": 1.0
   },
   "background": {
-    "mode": "none",
     "color": "#1a2233",
+    "every_n": 1,
     "image": "",
-    "model_path": "models/selfie_segmentation_landscape.onnx",
-    "virtual_camera": "",
-    "video": "",
     "key_color": "#00b140",
     "key_tolerance": 60,
-    "every_n": 1
+    "mode": "none",
+    "model_path": "models/selfie_segmentation_landscape.onnx",
+    "video": "",
+    "virtual_camera": ""
   },
-  "video": {
-    "encoder": "libx264",
-    "bitrate_k": 4500,
-    "preset": "veryfast",
-    "gop": 60,
-    "vaapi_device": "/dev/dri/renderD128"
+  "camera": {
+    "device": "/dev/video0",
+    "fps": 30,
+    "height": 720,
+    "pan_x": 0.2,
+    "pan_y": 0.0,
+    "width": 1280,
+    "zoom": 1.5
   },
   "outputs": {
-    "twitch": {
+    "custom": {
       "enabled": false,
-      "url": "rtmp://live.twitch.tv/app",
-      "key": ""
-    },
-    "youtube": {
-      "enabled": false,
-      "url": "rtmp://a.rtmp.youtube.com/live2",
-      "key": ""
+      "key": "",
+      "url": ""
     },
     "kick": {
       "enabled": false,
-      "url": "rtmps://fa723fc1b171.global-contribute.live-video.net/app",
-      "key": ""
+      "key": "",
+      "url": "rtmps://fa723fc1b171.global-contribute.live-video.net/app"
     },
     "substack": {
       "enabled": false,
-      "url": "rtmp://global-live.mux.com:5252/app",
-      "key": ""
+      "key": "",
+      "url": "rtmp://global-live.mux.com:5252/app"
     },
-    "custom": {
+    "twitch": {
       "enabled": false,
-      "url": "",
-      "key": ""
+      "key": "",
+      "url": "rtmp://live.twitch.tv/app"
+    },
+    "youtube": {
+      "enabled": false,
+      "key": "",
+      "url": "rtmp://a.rtmp.youtube.com/live2"
     }
+  },
+  "overlay": {
+    "color": "white",
+    "font_size": 48,
+    "logo": "",
+    "position": "bl",
+    "text": ""
+  },
+  "pip": {
+    "margin": 24,
+    "position": "br",
+    "width": 480
   },
   "record": {
     "enabled": true
+  },
+  "scene": "screen+cam",
+  "screen": {
+    "display": ":0.0",
+    "fps": 30,
+    "height": 1080,
+    "width": 1920
+  },
+  "subtitles": {
+    "color": "white",
+    "enabled": false,
+    "font_size": 36,
+    "language": "auto",
+    "model": "base",
+    "outline": true
+  },
+  "video": {
+    "bitrate_k": 4500,
+    "encoder": "libx264",
+    "gop": 60,
+    "preset": "veryfast",
+    "vaapi_device": "/dev/dri/renderD128"
   }
 }

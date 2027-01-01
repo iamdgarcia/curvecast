@@ -2,28 +2,55 @@
 #include "engine.h"
 #include "pipeline.h"
 #include <filesystem>
+#include <fstream>
 namespace fs = std::filesystem;
 
 // ─── PreviewSession ──────────────────────────────────────────────────────────
 
-PreviewSession::PreviewSession(const std::string& base, const std::string& ffmpeg)
-    : base_(base), ffmpeg_(ffmpeg) {}
+PreviewSession::PreviewSession(const std::string& base,
+                               const std::string& runtime,
+                               const std::string& ffmpeg)
+    : base_(base), runtime_(runtime), ffmpeg_(ffmpeg) {}
 
 PreviewSession::~PreviewSession() { stop(); }
 
 void PreviewSession::start(const json& cfg) {
     std::lock_guard<std::mutex> lk(mu_);
-    if (proc_ && proc_->running()) return;   // already going
+    if (proc_ && proc_->running()) return;
     std::error_code ec;
     fs::create_directories(base_ + "/live", ec);
+    fs::create_directories(runtime_, ec);
     std::string hls = base_ + "/live/preview.m3u8";
     auto args = pipeline::preview_command(cfg["camera"], cfg["audio"], hls, ffmpeg_);
-    delete proc_;
-    proc_ = Proc::spawn(args, false);
+    delete proc_; proc_ = Proc::spawn(args, false);
+    start_extractor(cfg);
+}
+
+void PreviewSession::start_extractor(const json& cfg) {
+    // 1-fps JPEG snapshot for plugins: camera → /tmp/cc/frame.jpg (overwrite)
+    stop_extractor();
+    std::string out = runtime_ + "/frame.jpg";
+    std::string dev = cfg["camera"].value("device", "/dev/video0");
+    int fps = cfg["camera"].value("fps", 30);
+    int w = cfg["camera"].value("width", 1280);
+    int h = cfg["camera"].value("height", 720);
+    std::vector<std::string> args = {
+        ffmpeg_, "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-f", "v4l2", "-framerate", std::to_string(fps),
+        "-video_size", std::to_string(w)+"x"+std::to_string(h),
+        "-i", dev,
+        "-vf", "fps=1,scale=640:360",
+        "-f", "image2", "-update", "1", "-y", out};
+    xproc_ = Proc::spawn(args, false);
+}
+
+void PreviewSession::stop_extractor() {
+    if (xproc_) { xproc_->terminate(); delete xproc_; xproc_ = nullptr; }
 }
 
 void PreviewSession::stop() {
     std::lock_guard<std::mutex> lk(mu_);
+    stop_extractor();
     if (proc_) { proc_->terminate(); delete proc_; proc_ = nullptr; }
 }
 
@@ -125,9 +152,12 @@ bool Session::start(const json& cfg) {
     if (record) outputs_.push_back("record");
     for (const auto& o : outputs) secrets.push_back(o.value("key", ""));
 
+    // Ensure subtitle file exists so drawtext doesn't error on first run
+    { std::ofstream sf("/tmp/cc/subtitle.txt"); }
+    json ov = cfg.contains("overlay") ? cfg["overlay"] : json::object();
     auto args = pipeline::build_command(
         scene, cfg["camera"], cfg["screen"], cfg["audio"], cfg["pip"],
-        cfg["video"], outputs, record_path, hls_path, "none", ffmpeg_);
+        cfg["video"], outputs, record_path, hls_path, "none", ffmpeg_, "pulse", ov);
 
     Proc* p = Proc::spawn(args, mode != "none");
     if (!p) {
