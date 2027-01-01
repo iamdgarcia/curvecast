@@ -502,11 +502,12 @@ bool SegProcessor::compose(const unsigned char* rgb,
 namespace seg {
 bool supported(const std::string&) { return false; }
 SegProcessor::SegProcessor(Proc*, Proc*, Proc*, int, int, const std::string&,
-                           const BgParams&) {}
+                           const BgParams&, Proc*) {}
 SegProcessor::~SegProcessor() {}
 void SegProcessor::start() {}
 void SegProcessor::stop() {}
-bool SegProcessor::process_frame(const unsigned char*, std::vector<unsigned char>&) {
+bool SegProcessor::process_frame(const unsigned char*, std::vector<unsigned char>&,
+                                  bool, std::vector<float>*, int*, int*) {
     return false;
 }
 void SegProcessor::run() {}
