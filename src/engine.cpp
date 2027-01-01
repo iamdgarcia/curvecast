@@ -87,6 +87,13 @@ bool Session::start(const json& cfg) {
     }
 
     std::vector<std::string> secrets;
+    outputs_ = json::array();
+    static const char* PNAMES[] = {"twitch","youtube","kick","substack","custom"};
+    for (const char* n : PNAMES)
+        if (cfg["outputs"].contains(n) && cfg["outputs"][n].value("enabled",false)
+            && !cfg["outputs"][n].value("url",std::string()).empty())
+            outputs_.push_back(n);
+    if (record) outputs_.push_back("record");
     for (const auto& o : outputs) secrets.push_back(o.value("key", ""));
 
     auto args = pipeline::build_command(
@@ -235,6 +242,7 @@ bool Session::stop() {
     teardown();
     state_ = "idle";
     started_at_ = 0;
+    outputs_ = json::array();
     return true;
 }
 
@@ -251,6 +259,7 @@ json Session::status() {
     s["scene"] = scene_.empty() ? nullptr : json(scene_);
     s["background"] = mode_.empty() ? nullptr : json(mode_);
     s["uptime_s"] = started_at_ ? (long)std::time(nullptr) - started_at_ : 0;
+    s["outputs"] = outputs_;
     s["diagnostics"] = json::array();
     size_t from = tail_.size() > 8 ? tail_.size() - 8 : 0;
     for (size_t i = from; i < tail_.size(); ++i) s["diagnostics"].push_back(tail_[i]);

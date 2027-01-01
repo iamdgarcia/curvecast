@@ -37,6 +37,7 @@ private:
     std::string state_ = "idle";   // idle | live | error
     std::string error_;
     std::string scene_, mode_;
+    json outputs_ = json::array();  // platform names active in current session
     long started_at_ = 0;          // unix seconds
     Proc* proc_ = nullptr;         // encoder
     Proc* vproc_ = nullptr;        // virtual-camera writer (v4l2loopback)

@@ -201,7 +201,7 @@ function paint(state){
   const pill = $("pill");
   pill.textContent = e.state.toUpperCase();
   pill.className = "pill" + (e.state === "live" ? " live" : e.state === "error" ? " error" : "");
-  $("uptime").textContent = e.state === "live" ? e.uptime_s + "s · " + e.outputs.join(", ") : "";
+  $("uptime").textContent = e.state === "live" ? e.uptime_s + "s · " + ( e.outputs || [] ).join(", ") : "";
   $("go").disabled = e.state === "live";
   $("stop").disabled = e.state !== "live";
   $("diag").textContent = e.error ? "ERROR: " + e.error + "\n" : "";
