@@ -12,3 +12,4 @@ curvecast.exe
 onnxruntime.dll
 *.pdb
 *.pdb
+/
